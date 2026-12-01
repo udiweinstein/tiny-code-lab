@@ -19,12 +19,19 @@ a teaching subset of the language.
 - Editable "ready-made code" bar (add, delete, edit, hide, export and import as JSON)
 - Hebrew error messages with line numbers
 
+## Download
+
+Get the latest `TinyCodeLab-<version>.zip` from the [Releases page](https://github.com/udiweinstein/tiny-code-lab/releases/latest),
+unzip it and drag the app to Applications. The app is not notarized, so on first launch
+right-click it and choose Open. The app checks for new releases once a day
+(or via the app menu, Check for Updates…).
+
 ## Build
 
 Requires macOS 13+ and the Swift command line tools (no Xcode needed).
 
 ```bash
-./make_app.sh        # builds "Tiny Code Lab.app" in this folder
+VERSION=1.0.0 ./make_app.sh   # builds "Tiny Code Lab.app" in this folder
 ./Tests/run.sh       # runs the interpreter and translator tests
 ```
 

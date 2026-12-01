@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         buildWindow()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in Updater.check(manual: false, window: self?.window) }
         let d = UserDefaults.standard
         if d.object(forKey: "fontSize") != nil { fontSize = CGFloat(d.double(forKey: "fontSize")) }
         applyFontSize()
@@ -641,6 +642,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         }
     }
 
+    @objc func checkForUpdates() { Updater.check(manual: true, window: window) }
+
     @objc func openSnippetEditor() {
         if snippetEditor == nil {
             let ed = SnippetEditor(records: snippets)
@@ -822,6 +825,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         }
         submenu("Tiny Code Lab", [
             item("About Tiny Code Lab", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("Check for Updates…", #selector(checkForUpdates), target: self),
             .separator(),
             item("Hide Tiny Code Lab", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
