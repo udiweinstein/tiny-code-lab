@@ -21,13 +21,13 @@ a teaching subset of the language.
 
 ## Download
 
-**macOS:** get the latest `TinyCodeLab-<version>.zip` from the [Releases page](https://github.com/udiweinstein/tiny-code-lab/releases/latest),
-unzip it and drag the app to Applications. The app is signed and notarized by Apple,
-so it opens normally. It checks for new releases once a day
-(or via the app menu, Check for Updates…).
+Get the file for your system from the [latest release](https://github.com/udiweinstein/tiny-code-lab/releases/latest).
+Both apps check for new releases once a day (Mac: app menu, Check for Updates… / Windows: Help, Check for Updates…).
 
-**Windows:** get `TinyCodeLab-<version>-windows.zip` from the release named `windows-v<version>` on the [Releases page](https://github.com/udiweinstein/tiny-code-lab/releases),
-unzip it and run `TinyCodeLab.exe`. Nothing to install: it uses .NET Framework 4.8, which is part of Windows 10 and 11.
+**macOS:** `TinyCodeLab-Mac-<version>.zip`. Unzip it and drag the app to Applications.
+The app is signed and notarized by Apple, so it opens normally.
+
+**Windows:** `TinyCodeLab-Windows-<version>.zip`. Unzip it and run `TinyCodeLab.exe`. Nothing to install: it uses .NET Framework 4.8, which is part of Windows 10 and 11.
 The app is not code-signed, so Windows SmartScreen may warn on the first launch: click "More info", then "Run anyway".
 
 ## Build
@@ -35,7 +35,7 @@ The app is not code-signed, so Windows SmartScreen may warn on the first launch:
 Requires macOS 13+ and the Swift command line tools (no Xcode needed).
 
 ```bash
-VERSION=1.0.1 ./make_app.sh   # builds (ad-hoc signed; set SIGN_ID to sign with a Developer ID) "Tiny Code Lab.app" in this folder
+VERSION=1.4.0 ./make_app.sh   # builds (ad-hoc signed; set SIGN_ID to sign with a Developer ID) "Tiny Code Lab.app" in this folder
 ./Tests/run.sh       # runs the interpreter and translator tests
 ```
 

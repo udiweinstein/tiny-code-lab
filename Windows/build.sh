@@ -7,5 +7,5 @@ VERSION=$(grep -o '<Version>[^<]*' TinyCodeLab.csproj | cut -d'>' -f2)
 rm -rf ../dist && mkdir -p ../dist/TinyCodeLab
 dotnet build -c Release -o ../dist/TinyCodeLab
 rm -f ../dist/TinyCodeLab/*.pdb
-(cd ../dist && zip -qr "TinyCodeLab-$VERSION-windows.zip" TinyCodeLab)
-echo "Built: $(cd ../dist && pwd)/TinyCodeLab-$VERSION-windows.zip"
+(cd ../dist && zip -qr "TinyCodeLab-Windows-$VERSION.zip" TinyCodeLab)
+echo "Built: $(cd ../dist && pwd)/TinyCodeLab-Windows-$VERSION.zip"
