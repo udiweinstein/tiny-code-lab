@@ -40,6 +40,17 @@ static class P
         Console.InputEncoding = new UTF8Encoding(false);
         if (argv.Length < 1) { Console.Error.WriteLine("usage: csrun file.cs [--trace|--trace-over]"); return 2; }
         string src = File.ReadAllText(argv[0]);
+        if (argv.Contains("--complete"))
+        {
+            // the caret is marked with ¦ in the file
+            int caret = src.IndexOf('¦');
+            string clean = src.Replace("¦", "");
+            var eng = new CompletionEngine { IsJava = argv.Contains("--java") };
+            int ws;
+            var l = eng.Suggest(clean, caret, argv.Contains("--force"), out ws);
+            Console.WriteLine(l == null ? "(none)" : string.Join(" ", l.Select(x => x.Text)));
+            return 0;
+        }
         if (argv.Contains("--to-java") || argv.Contains("--to-cs"))
         {
             bool toJava = argv.Contains("--to-java");

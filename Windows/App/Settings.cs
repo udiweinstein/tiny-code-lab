@@ -27,6 +27,7 @@ namespace TinyCodeLab
         public bool ShowMemory;
         public bool ShowTrace;
         public bool ShowSnippetBar = true;
+        public bool CompletionEnabled = true;
         public int WinX = -1, WinY = -1, WinW = 1200, WinH = 800;
         public bool Maximized;
         public List<SnippetRecord> Snippets;

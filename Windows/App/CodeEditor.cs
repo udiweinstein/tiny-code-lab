@@ -22,12 +22,20 @@ namespace TinyCodeLab
         readonly Timer burst = new Timer { Interval = 700 };
         bool inBurst;
         public bool Programmatic;              // set while the program changes the text itself
-        public bool IsJava;                    // changes the cw / cr / sout tab snippets
+        bool isJava;
+        public bool IsJava { get { return isJava; } set { isJava = value; if (Completion != null) Completion.IsJava = value; } }
+        public CompletionController Completion;
+
+        public bool ExpandSnippetPublic() { return ExpandSnippet(); }
 
         struct State { public string Text; public int Caret; }
 
         public CodeBox()
         {
+            Completion = new CompletionController(this);
+            VScroll += (s, e) => Completion.Hide();
+            MouseDown += (s, e) => Completion.Hide();
+            LostFocus += (s, e) => Completion.Hide();
             burst.Tick += (s, e) => { burst.Stop(); inBurst = false; committed = Text; committedCaret = SelectionStart; };
         }
 
@@ -54,6 +62,7 @@ namespace TinyCodeLab
 
         void Restore(State s)
         {
+            Completion.Hide();
             Programmatic = true;
             try { Text = s.Text; SelectionStart = Math.Min(s.Caret, TextLength); SelectionLength = 0; }
             finally { Programmatic = false; }
@@ -85,6 +94,22 @@ namespace TinyCodeLab
         {
             if (!ReadOnly)
             {
+                if (Completion.Visible)
+                {
+                    switch (keyData)
+                    {
+                        case Keys.Up: Completion.Move(-1); return true;
+                        case Keys.Down: Completion.Move(1); return true;
+                        case Keys.PageUp: Completion.Move(-8); return true;
+                        case Keys.PageDown: Completion.Move(8); return true;
+                        case Keys.Enter:
+                        case Keys.Tab: Completion.Accept(); return true;
+                        case Keys.Escape: Completion.Hide(); return true;
+                        case Keys.Left: case Keys.Right: case Keys.Home: case Keys.End: Completion.Hide(); break;
+                    }
+                }
+                else if (keyData == Keys.Escape) { Completion.Update(true); return true; }
+                if (keyData == (Keys.Control | Keys.Space)) { Completion.Update(true); return true; }
                 switch (keyData)
                 {
                     case Keys.Control | Keys.Z: DoUndo(); return true;
@@ -118,6 +143,16 @@ namespace TinyCodeLab
                 }
             }
             base.OnKeyPress(e);
+            char typed = e.KeyChar;
+            if (!ReadOnly && !char.IsControl(typed) && !e.Handled)
+                BeginInvoke((Action)(() => Completion.AfterTyping(typed)));
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Back && Completion.Visible)
+                BeginInvoke((Action)(() => Completion.Update(false)));
         }
 
         void SmartEnter()
@@ -170,6 +205,7 @@ namespace TinyCodeLab
         /// <summary>Inserts text at the caret; "¦" marks where the caret ends up. Extra lines get the current indentation.</summary>
         public void InsertSnippet(string snippet)
         {
+            Completion.Hide();
             int caret = SelectionStart;
             int ls = LineStart(caret);
             string before = Text.Substring(ls, caret - ls);

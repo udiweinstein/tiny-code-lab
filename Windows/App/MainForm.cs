@@ -19,7 +19,7 @@ namespace TinyCodeLab
 
         Language language = Language.CSharp;
         List<string> translationWarnings = new List<string>();
-        ToolStripButton csBtn, javaBtn;
+        ToolStripButton csBtn, javaBtn, completeBtn;
 
         readonly AppSettings settings;
         readonly CodeEditor editor = new CodeEditor();
@@ -91,6 +91,8 @@ namespace TinyCodeLab
             UpdateToggles();
             SetRunning(false);
             ApplyLanguageUI();
+            ApplyCompletion();
+            Deactivate += (s, e) => editor.Box.Completion.Hide();
             UpdateTitle();
 
             Shown += (s, e) =>
@@ -127,11 +129,12 @@ namespace TinyCodeLab
             autoBtn = Btn("אוטומטי", (s, e) => ToggleAuto(), "הרצה בשלבים אוטומטית");
             contBtn = Btn("המשך", (s, e) => Resume(DebugAction.Run), "המשך עד הסוף (F5)");
             formatBtn = Btn("סדר קוד", (s, e) => FormatCode(), "סידור הזחות הקוד (Ctrl+Shift+F)");
+            completeBtn = Btn("השלם", (s, e) => { settings.CompletionEnabled = !settings.CompletionEnabled; ApplyCompletion(); }, "");
             outBtn = Btn("פלט", (s, e) => { showOutput = !showOutput; ApplyLayout(); UpdateToggles(); });
             memBtn = Btn("זיכרון", (s, e) => { showMemory = !showMemory; ApplyLayout(); UpdateToggles(); });
             traceBtn = Btn("טבלת מעקב", (s, e) => { showTrace = !showTrace; ApplyLayout(); UpdateToggles(); });
             bar.Items.AddRange(new ToolStripItem[] { csBtn, javaBtn, new ToolStripSeparator(), runBtn, stepRunBtn, stopBtn, stepSep, stepBtn, overBtn, autoBtn, contBtn,
-                new ToolStripSeparator(), formatBtn, new ToolStripSeparator(), outBtn, memBtn, traceBtn });
+                new ToolStripSeparator(), formatBtn, completeBtn, new ToolStripSeparator(), outBtn, memBtn, traceBtn });
         }
 
         void BuildMenu()
@@ -515,6 +518,18 @@ namespace TinyCodeLab
                 if (count >= Limit) { app.SafeInvoke(() => app.trace.MarkTruncated()); return DebugAction.Run; }
                 return DebugAction.StepInto;
             }
+        }
+
+        void ApplyCompletion()
+        {
+            bool on = settings.CompletionEnabled;
+            editor.Box.Completion.SetEnabled(on);
+            completeBtn.Text = on ? "✓ השלם" : "✗ השלם";
+            completeBtn.BackColor = on ? Color.FromArgb(125, 205, 140) : SystemColors.Control;
+            completeBtn.Checked = on;
+            completeBtn.ToolTipText = on
+                ? "השלמה אוטומטית דולקת: הצעות קופצות תוך כדי הקלדה (Tab/Enter לבחירה, Ctrl+Space לפתיחה ידנית). לחץ כדי לכבות. טיפ: cw או cr + Tab"
+                : "השלמה אוטומטית כבויה. לחץ כדי להדליק";
         }
 
         // ---------- language ----------
