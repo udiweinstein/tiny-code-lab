@@ -1,6 +1,6 @@
 # Tiny Code Lab
 
-A small native macOS app for teaching programming to high-school students.
+A small app (macOS and Windows) for teaching programming to high-school students.
 Write C# (or Java) on the left, see the output on the right. There is no real
 compiler and nothing to install: the code is run by a built-in interpreter for
 a teaching subset of the language.
@@ -21,10 +21,14 @@ a teaching subset of the language.
 
 ## Download
 
-Get the latest `TinyCodeLab-<version>.zip` from the [Releases page](https://github.com/udiweinstein/tiny-code-lab/releases/latest),
+**macOS:** get the latest `TinyCodeLab-<version>.zip` from the [Releases page](https://github.com/udiweinstein/tiny-code-lab/releases/latest),
 unzip it and drag the app to Applications. The app is signed and notarized by Apple,
 so it opens normally. It checks for new releases once a day
 (or via the app menu, Check for Updates…).
+
+**Windows:** get `TinyCodeLab-<version>-windows.zip` from the release named `windows-v<version>` on the [Releases page](https://github.com/udiweinstein/tiny-code-lab/releases),
+unzip it and run `TinyCodeLab.exe`. Nothing to install: it uses .NET Framework 4.8, which is part of Windows 10 and 11.
+The app is not code-signed, so Windows SmartScreen may warn on the first launch: click "More info", then "Run anyway".
 
 ## Build
 
@@ -40,6 +44,12 @@ The interpreter is also available as a command line tool:
 ```bash
 swift run csrun Tests/cases/basics.cs
 ```
+
+### Windows version
+
+The Windows app (`Windows/`) is a WinForms port with the same features: C# and Java, memory view, trace table,
+editable ready-made code, auto-completion. Build it with `Windows/build.sh` (needs the .NET SDK, works on Mac or Linux too).
+`Windows/Tests/compare.sh` checks that the interpreter and the C#/Java translator give the same results as the Mac version.
 
 ## Limitations
 

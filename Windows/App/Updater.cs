@@ -55,20 +55,27 @@ namespace TinyCodeLab
                 try
                 {
                     ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2
-                    var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/latest");
+                    var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases?per_page=30");
                     req.UserAgent = "TinyCodeLab";
                     req.Accept = "application/vnd.github+json";
                     req.Timeout = 10000;
                     using (var resp = req.GetResponse())
                     using (var rd = new StreamReader(resp.GetResponseStream()))
                     {
-                        var obj = new JavaScriptSerializer().DeserializeObject(rd.ReadToEnd()) as Dictionary<string, object>;
-                        if (obj != null)
-                        {
-                            object o;
-                            if (obj.TryGetValue("tag_name", out o)) tag = o as string;
-                            if (obj.TryGetValue("html_url", out o)) page = o as string;
-                        }
+                        // the Mac and Windows apps share one repository; Windows releases are tagged "windows-vX.Y.Z"
+                        var arr = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(rd.ReadToEnd()) as System.Collections.IEnumerable;
+                        if (arr != null)
+                            foreach (var o in arr)
+                            {
+                                var d = o as Dictionary<string, object>;
+                                if (d == null) continue;
+                                object t, draft, url;
+                                if (!d.TryGetValue("tag_name", out t) || !(t is string) || !((string)t).StartsWith("windows-v")) continue;
+                                if (d.TryGetValue("draft", out draft) && draft is bool && (bool)draft) continue;
+                                tag = ((string)t).Substring("windows-".Length);
+                                if (d.TryGetValue("html_url", out url)) page = url as string;
+                                break;
+                            }
                     }
                 }
                 catch { }
@@ -84,7 +91,7 @@ namespace TinyCodeLab
                     if (IsNewer(tag, CurrentVersion))
                     {
                         var r = MessageBox.Show(owner, "הגרסה שלך: " + CurrentVersion + ".\nלפתוח את דף ההורדה?", "יש גרסה חדשה: " + tag, MessageBoxButtons.YesNo);
-                        if (r == DialogResult.Yes) Process.Start(page ?? "https://github.com/" + Repo + "/releases/latest");
+                        if (r == DialogResult.Yes) Process.Start(page ?? "https://github.com/" + Repo + "/releases");
                     }
                     else if (manual) MessageBox.Show(owner, "Tiny Code Lab " + CurrentVersion + " היא הגרסה האחרונה.", "הגרסה שלך מעודכנת");
                 }));
