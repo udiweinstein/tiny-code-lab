@@ -25,5 +25,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
-codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true
+if [ -n "$SIGN_ID" ]; then
+  # Developer ID signing with hardened runtime (needed for notarization): SIGN_ID="Developer ID Application: ..."
+  codesign --force --deep --options runtime --timestamp -s "$SIGN_ID" "$APP"
+else
+  codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true
+fi
 echo "Built: $(pwd)/$APP"
