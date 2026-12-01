@@ -41,6 +41,20 @@ namespace TinyCodeLab
             ResizeRedraw = true;
         }
 
+        bool isJava;
+        public bool IsJava { get { return isJava; } set { isJava = value; Relayout(); Invalidate(); } }
+
+        /// <summary>Types are stored C#-style; Java shows String / boolean.</summary>
+        string TypeLabel(string t)
+        {
+            if (!isJava) return t;
+            int b = t.IndexOf('[');
+            string bse = b >= 0 ? t.Substring(0, b) : t;
+            string rest = b >= 0 ? t.Substring(b) : "";
+            if (bse == "string") bse = "String"; else if (bse == "bool") bse = "boolean";
+            return bse + rest;
+        }
+
         public float FontSize { get { return fontSize; } set { fontSize = value; Invalidate(); } }
 
         public void Reset()
@@ -115,7 +129,7 @@ namespace TinyCodeLab
                     int h = BoxHeight(o.Rows.Count);
                     var baseColor = o.Kind == HeapKind.Array ? Color.FromArgb(255, 149, 0) : Color.FromArgb(52, 199, 89);
                     int alpha = newHeap.Contains(o.Id) ? 115 : 50;
-                    heapBoxes.Add(new Box { Rect = new Rectangle(heapX, hy, colW, h), Title = o.Title + "   #" + o.Id,
+                    heapBoxes.Add(new Box { Rect = new Rectangle(heapX, hy, colW, h), Title = TypeLabel(o.Title) + "   #" + o.Id,
                         Tint = Color.FromArgb(alpha, baseColor), Rows = o.Rows, HeapId = o.Id,
                         EmptyText = o.Rows.Count == 0 ? (o.Kind == HeapKind.Random ? "(מחולל מספרים)" : "(ריק)") : null });
                     hy += h + GapY;
@@ -203,7 +217,7 @@ namespace TinyCodeLab
             }
             var fmt = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             using (var tf = new Font("Consolas", fontSize, FontStyle.Bold))
-                g.DrawString(b.Title, tf, Brushes.Black, new RectangleF(r.X + 8, r.Y + 4, r.Width - 16, TitleH), fmt);
+                g.DrawString(isJava && b.Title == "Main()" ? "main()" : b.Title, tf, Brushes.Black, new RectangleF(r.X + 8, r.Y + 4, r.Width - 16, TitleH), fmt);
             if (b.EmptyText != null && b.Rows.Count == 0)
             {
                 using (var f = new Font("Segoe UI", 8.5f))
@@ -224,8 +238,8 @@ namespace TinyCodeLab
                     float x = r.X + 8;
                     if (!string.IsNullOrEmpty(v.Type))
                     {
-                        g.DrawString(v.Type + " ", typeF, Brushes.Gray, x, textY);
-                        x += g.MeasureString(v.Type + " ", typeF).Width - 4;
+                        g.DrawString(TypeLabel(v.Type) + " ", typeF, Brushes.Gray, x, textY);
+                        x += g.MeasureString(TypeLabel(v.Type) + " ", typeF).Width - 4;
                     }
                     g.DrawString(v.Name, nameF, Brushes.Black, new RectangleF(x, textY - 1, Math.Max(leftW - (x - r.X - 8), 10), RowH), fmt);
                     var area = new RectangleF(r.X + 8 + leftW, textY - 1, r.Width - 16 - leftW, RowH);

@@ -40,6 +40,15 @@ static class P
         Console.InputEncoding = new UTF8Encoding(false);
         if (argv.Length < 1) { Console.Error.WriteLine("usage: csrun file.cs [--trace|--trace-over]"); return 2; }
         string src = File.ReadAllText(argv[0]);
+        if (argv.Contains("--to-java") || argv.Contains("--to-cs"))
+        {
+            bool toJava = argv.Contains("--to-java");
+            var tr = Translate.Code(src, toJava ? Language.CSharp : Language.Java, toJava ? Language.Java : Language.CSharp);
+            Console.Write(tr.Code);
+            foreach (var w in tr.Warnings) Console.Error.WriteLine("אזהרת המרה: " + w);
+            return 0;
+        }
+        if (argv[0].EndsWith(".java")) src = Translate.Code(src, Language.Java, Language.CSharp, true).Code;
         if (argv.Contains("--format")) { Console.Write(CodeFormatter.Format(src)); return 0; }
         Program prog;
         try { prog = Api.ParseProgram(src); }

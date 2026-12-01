@@ -13,7 +13,13 @@ namespace TinyCodeLab
 {
     sealed class MainForm : Form, IDebugDelegate
     {
-        const string Starter = "using System;\n\nclass Program\n{\n    static void Main()\n    {\n        Console.WriteLine(\"Hello, World!\");\n    }\n}\n";
+        const string StarterCs = "using System;\n\nclass Program\n{\n    static void Main()\n    {\n        Console.WriteLine(\"Hello, World!\");\n    }\n}\n";
+        const string StarterJava = "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello, World!\");\n    }\n}\n";
+        string Starter { get { return language == Language.Java ? StarterJava : StarterCs; } }
+
+        Language language = Language.CSharp;
+        List<string> translationWarnings = new List<string>();
+        ToolStripButton csBtn, javaBtn;
 
         readonly AppSettings settings;
         readonly CodeEditor editor = new CodeEditor();
@@ -52,6 +58,7 @@ namespace TinyCodeLab
             showOutput = settings.ShowOutput; showMemory = settings.ShowMemory; showTrace = settings.ShowTrace;
             showSnippetBar = settings.ShowSnippetBar;
             snippets = settings.Snippets ?? SnippetStore.Defaults();
+            language = settings.Language == "java" ? Language.Java : Language.CSharp;
 
             ClientSize = new Size(Math.Max(settings.WinW, 800), Math.Max(settings.WinH, 560));
             if (settings.WinX >= 0 && settings.WinY >= 0)
@@ -71,6 +78,7 @@ namespace TinyCodeLab
             MainMenuStrip = menu;
             KeyPreview = true;
 
+            editor.Lang = language;
             editor.CodeText = string.IsNullOrEmpty(settings.LastCode) ? Starter : settings.LastCode;
             savedText = editor.CodeText;
             editor.UserChanged += (s, e) => { saveTimer.Stop(); saveTimer.Start(); UpdateTitle(); };
@@ -82,6 +90,7 @@ namespace TinyCodeLab
             ApplySnippetBar();
             UpdateToggles();
             SetRunning(false);
+            ApplyLanguageUI();
             UpdateTitle();
 
             Shown += (s, e) =>
@@ -107,6 +116,8 @@ namespace TinyCodeLab
         void BuildToolbar()
         {
             bar.GripStyle = ToolStripGripStyle.Hidden;
+            csBtn = Btn("C#", (s, e) => ChangeLanguage(Language.CSharp), "C# (Ctrl+1)");
+            javaBtn = Btn("Java", (s, e) => ChangeLanguage(Language.Java), "Java (Ctrl+2)");
             runBtn = Btn("▶ הרץ", (s, e) => RunOrContinue(), "הרצת התוכנית (F5)");
             stepRunBtn = Btn("הרץ בשלבים", (s, e) => StartRun(true), "הרצה שורה אחרי שורה (F6)");
             stopBtn = Btn("■ עצור", (s, e) => StopProgram(), "עצירה (Shift+F5)");
@@ -119,7 +130,7 @@ namespace TinyCodeLab
             outBtn = Btn("פלט", (s, e) => { showOutput = !showOutput; ApplyLayout(); UpdateToggles(); });
             memBtn = Btn("זיכרון", (s, e) => { showMemory = !showMemory; ApplyLayout(); UpdateToggles(); });
             traceBtn = Btn("טבלת מעקב", (s, e) => { showTrace = !showTrace; ApplyLayout(); UpdateToggles(); });
-            bar.Items.AddRange(new ToolStripItem[] { runBtn, stepRunBtn, stopBtn, stepSep, stepBtn, overBtn, autoBtn, contBtn,
+            bar.Items.AddRange(new ToolStripItem[] { csBtn, javaBtn, new ToolStripSeparator(), runBtn, stepRunBtn, stopBtn, stepSep, stepBtn, overBtn, autoBtn, contBtn,
                 new ToolStripSeparator(), formatBtn, new ToolStripSeparator(), outBtn, memBtn, traceBtn });
         }
 
@@ -147,6 +158,9 @@ namespace TinyCodeLab
             code.DropDownItems.Add(mi("Stop", Keys.Shift | Keys.F5, (s, e) => StopProgram()));
             code.DropDownItems.Add(new ToolStripSeparator());
             code.DropDownItems.Add(mi("Format Code", Keys.Control | Keys.Shift | Keys.F, (s, e) => FormatCode()));
+            var lang = new ToolStripMenuItem("Language");
+            lang.DropDownItems.Add(mi("C#", Keys.Control | Keys.D1, (s, e) => ChangeLanguage(Language.CSharp)));
+            lang.DropDownItems.Add(mi("Java", Keys.Control | Keys.D2, (s, e) => ChangeLanguage(Language.Java)));
             var view = new ToolStripMenuItem("View");
             view.DropDownItems.Add(mi("Bigger Text", Keys.Control | Keys.Oemplus, (s, e) => Zoom(1)));
             view.DropDownItems.Add(mi("Smaller Text", Keys.Control | Keys.OemMinus, (s, e) => Zoom(-1)));
@@ -158,7 +172,7 @@ namespace TinyCodeLab
             help.DropDownItems.Add(mi("Check for Updates…", Keys.None, (s, e) => Updater.Check(this, settings, true)));
             help.DropDownItems.Add(mi("About Tiny Code Lab", Keys.None, (s, e) =>
                 MessageBox.Show(this, "Tiny Code Lab " + Updater.CurrentVersion + "\nסביבה קטנה ללימוד תכנות ב-C#\nhttps://github.com/udiweinstein/tiny-code-lab", "About")));
-            menu.Items.AddRange(new ToolStripItem[] { file, code, view, help });
+            menu.Items.AddRange(new ToolStripItem[] { file, lang, code, view, help });
         }
 
         void BuildSnippetBar()
@@ -204,16 +218,38 @@ namespace TinyCodeLab
         {
             if (editor.Box.ReadOnly) { System.Media.SystemSounds.Beep.Play(); return; }
             editor.Box.Focus();
+            bool java = language == Language.Java;
+            string all = editor.CodeText;
             string text = r.Text;
-            if (r.Builtin == "array")
+            switch (r.Builtin)
             {
-                string t = editor.CodeText;
-                string name = new[] { "arr", "nums", "numbers", "data" }.FirstOrDefault(n => !Regex.IsMatch(t, @"\b" + n + @"\b")) ?? "arr2";
-                text = Regex.Replace(text, @"\barr\b", name);
-            }
-            else if (r.Builtin == "printarray")
-            {
-                if (Regex.IsMatch(editor.CodeText, @"static\s+void\s+PrintArray\s*\(")) { System.Media.SystemSounds.Beep.Play(); return; }
+                case "printread":
+                    if (java)
+                    {
+                        text = "System.out.println(\"message\");\nint num = sc.nextInt();¦";
+                        if (!all.Contains("new Scanner(")) text = "Scanner sc = new Scanner(System.in);\n" + text;
+                        editor.Box.InsertSnippet(text);
+                        if (!editor.CodeText.Contains("import java.util.")) editor.InsertImport("import java.util.Scanner;");
+                        editor.Rehighlight();
+                        return;
+                    }
+                    break;
+                case "for":
+                    text = java ? "for (int i = 0; i < ¦; i++) {\n    \n}" : "for (int i = 0; i < ¦; i++)\n{\n    \n}";
+                    break;
+                case "array":
+                {
+                    string name = new[] { "arr", "nums", "numbers", "data" }.FirstOrDefault(n => !Regex.IsMatch(all, @"\b" + n + @"\b")) ?? "arr2";
+                    text = "int[] " + name + " = { 5, -3, 12, 0, 47, -18, 7, 12, 100, -1 };¦";
+                    break;
+                }
+                case "printarray":
+                    if (Regex.IsMatch(all, @"static\s+void\s+" + (java ? "printArray" : "PrintArray") + @"\s*\("))
+                    { System.Media.SystemSounds.Beep.Play(); return; }
+                    text = java
+                        ? "static void printArray(int[] arr) {\n    for (int i = 0; i < arr.length; i++) {\n        System.out.print(arr[i] + \" \");\n    }\n    System.out.println();\n}¦"
+                        : "static void PrintArray(int[] arr)\n{\n    for (int i = 0; i < arr.Length; i++)\n    {\n        Console.Write(arr[i] + \" \");\n    }\n    Console.WriteLine();\n}¦";
+                    break;
             }
             editor.Box.InsertSnippet(text);
             editor.Rehighlight();
@@ -338,11 +374,20 @@ namespace TinyCodeLab
             memory.Reset();
             string source = editor.CodeText;
             trace.Reset(source.Split('\n'));
+            translationWarnings = new List<string>();
+            if (language == Language.Java)
+            {
+                // Java is a different spelling of the same teaching language: translate (line by line) and run
+                var tr = Translate.Code(source, Language.Java, Language.CSharp, true);
+                source = tr.Code;
+                translationWarnings = tr.Warnings;
+            }
             Interp.Program prog;
             try { prog = Api.ParseProgram(source); }
             catch (CSError e)
             {
                 console.ShowSyntaxError(e);
+                console.ShowNote(translationWarnings);
                 editor.MarkErrorLine(e.Line);
                 return;
             }
@@ -385,7 +430,7 @@ namespace TinyCodeLab
         void Finished(CSError err)
         {
             console.EndRun(err);
-            if (err != null && err.Kind != ErrKind.Stopped) editor.MarkErrorLine(err.Line);
+            if (err != null && err.Kind != ErrKind.Stopped) { editor.MarkErrorLine(err.Line); console.ShowNote(translationWarnings); }
             debugging = false;
             autoPlaying = false;
             resumeSem = null;
@@ -472,6 +517,43 @@ namespace TinyCodeLab
             }
         }
 
+        // ---------- language ----------
+
+        void ApplyLanguageUI()
+        {
+            bool java = language == Language.Java;
+            csBtn.Checked = !java; javaBtn.Checked = java;
+            csBtn.BackColor = !java ? Color.FromArgb(150, 190, 245) : SystemColors.Control;
+            javaBtn.BackColor = java ? Color.FromArgb(150, 190, 245) : SystemColors.Control;
+            editor.Lang = language;
+            memory.IsJava = java;
+            trace.IsJava = java;
+            settings.Language = java ? "java" : "csharp";
+        }
+
+        void ChangeLanguage(Language nw)
+        {
+            if (nw == language) { ApplyLanguageUI(); return; }
+            if (running) { System.Media.SystemSounds.Beep.Play(); ApplyLanguageUI(); return; }
+            var old = language;
+            language = nw;
+            currentPath = null;
+            ApplyLanguageUI();
+            var r = Translate.Code(editor.CodeText, old, nw);
+            editor.ReplaceAll(r.Code);
+            UserChangedNow();
+            if (r.Warnings.Count > 0) ShowConversionWarnings(r.Warnings, nw);
+        }
+
+        void ShowConversionWarnings(List<string> warnings, Language nw)
+        {
+            string msg = "הקוד הוסב ל-" + (nw == Language.Java ? "Java" : "C#") + ", אבל כדאי לבדוק את המקומות הבאים:\n\n"
+                + string.Join("\n", warnings.Take(8).Select(w => "• " + w))
+                + (warnings.Count > 8 ? "\n• ועוד " + (warnings.Count - 8) + "…" : "")
+                + "\n\n(אפשר לבטל את ההמרה עם Ctrl+Z ולחזור לשפה הקודמת.)";
+            MessageBox.Show(this, msg, "חלק מהקוד לא הומר אוטומטית");
+        }
+
         // ---------- code / files ----------
 
         void FormatCode()
@@ -511,12 +593,14 @@ namespace TinyCodeLab
         void OpenFile()
         {
             if (running || !ConfirmDiscard()) return;
-            using (var dlg = new OpenFileDialog { Filter = "C# (*.cs)|*.cs|All files|*.*" })
+            using (var dlg = new OpenFileDialog { Filter = "C# / Java (*.cs;*.java)|*.cs;*.java|All files|*.*" })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
                     string text = File.ReadAllText(dlg.FileName).Replace("\r\n", "\n");
+                    var fileLang = dlg.FileName.EndsWith(".java", StringComparison.OrdinalIgnoreCase) ? Language.Java : Language.CSharp;
+                    if (fileLang != language) { language = fileLang; ApplyLanguageUI(); }
                     currentPath = dlg.FileName;
                     editor.CodeText = text;
                     savedText = editor.CodeText;
@@ -531,7 +615,9 @@ namespace TinyCodeLab
             string path = currentPath;
             if (path == null || asNew)
             {
-                using (var dlg = new SaveFileDialog { Filter = "C# (*.cs)|*.cs", FileName = path != null ? Path.GetFileName(path) : "Program.cs" })
+                using (var dlg = new SaveFileDialog {
+                    Filter = language == Language.Java ? "Java (*.java)|*.java" : "C# (*.cs)|*.cs",
+                    FileName = path != null ? Path.GetFileName(path) : (language == Language.Java ? "Main.java" : "Program.cs") })
                 {
                     if (dlg.ShowDialog(this) != DialogResult.OK) return;
                     path = dlg.FileName;

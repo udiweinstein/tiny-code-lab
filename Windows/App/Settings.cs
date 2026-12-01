@@ -21,6 +21,7 @@ namespace TinyCodeLab
     public class AppSettings
     {
         public string LastCode;
+        public string Language = "csharp";
         public int FontSize = 12;
         public bool ShowOutput = true;
         public bool ShowMemory;

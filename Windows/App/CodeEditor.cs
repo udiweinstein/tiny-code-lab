@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using TinyCodeLab.Interp;
 
 namespace TinyCodeLab
 {
@@ -21,6 +22,7 @@ namespace TinyCodeLab
         readonly Timer burst = new Timer { Interval = 700 };
         bool inBurst;
         public bool Programmatic;              // set while the program changes the text itself
+        public bool IsJava;                    // changes the cw / cr / sout tab snippets
 
         struct State { public string Text; public int Caret; }
 
@@ -145,12 +147,12 @@ namespace TinyCodeLab
             int start = caret;
             while (start > 0 && (char.IsLetterOrDigit(Text[start - 1]) || Text[start - 1] == '_')) start--;
             string word = Text.Substring(start, caret - start).ToLowerInvariant();
-            if (word != "cw" && word != "cr") return false;
+            if (word != "cw" && word != "cr" && !(IsJava && word == "sout")) return false;
             if (start > 0 && Text[start - 1] == '.') return false;
             Select(start, caret - start);
-            if (word == "cw")
+            if (word == "cw" || word == "sout")
             {
-                const string call = "Console.WriteLine(";
+                string call = IsJava ? "System.out.println(" : "Console.WriteLine(";
                 SelectedText = call + ");";
                 SelectionStart = start + call.Length; SelectionLength = 0;
             }
@@ -159,7 +161,8 @@ namespace TinyCodeLab
                 int ls = LineStart(start);
                 string before = Text.Substring(ls, start - ls).Trim();
                 bool inExpr = before.EndsWith("(") || before.EndsWith("+");
-                SelectedText = inExpr ? "Console.ReadLine()" : "Console.ReadLine();";
+                string read = IsJava ? "sc.nextLine()" : "Console.ReadLine()";
+                SelectedText = inExpr ? read : read + ";";
             }
             return true;
         }
@@ -245,9 +248,23 @@ namespace TinyCodeLab
         static readonly Color ErrBg = Color.FromArgb(255, 205, 205);
 
         static readonly Regex NumRx = new Regex(@"\b\d+(\.\d+)?([eE][+-]?\d+)?d?\b", RegexOptions.Compiled);
-        static readonly Regex KwRx = new Regex(@"\b(using|namespace|class|static|const|if|else|switch|case|break|default|for|while|do|foreach|in|continue|return|new|true|false|null|public|private|protected|internal|readonly|this|override)\b", RegexOptions.Compiled);
-        static readonly Regex TyRx = new Regex(@"\b(int|double|char|string|bool|var|void)\b", RegexOptions.Compiled);
-        static readonly Regex LibRx = new Regex(@"\b(Console|Math|Convert|Random)\b", RegexOptions.Compiled);
+        static readonly Regex KwCs = new Regex(@"\b(using|namespace|class|static|const|if|else|switch|case|break|default|for|while|do|foreach|in|continue|return|new|true|false|null|public|private|protected|internal|readonly|this|override)\b", RegexOptions.Compiled);
+        static readonly Regex TyCs = new Regex(@"\b(int|double|char|string|bool|var|void)\b", RegexOptions.Compiled);
+        static readonly Regex LibCs = new Regex(@"\b(Console|Math|Convert|Random)\b", RegexOptions.Compiled);
+        static readonly Regex KwJava = new Regex(@"\b(import|package|class|static|final|if|else|switch|case|break|default|for|while|do|continue|return|new|true|false|null|public|private|protected|this|extends|implements|interface|abstract|try|catch|finally|throw|throws)\b", RegexOptions.Compiled);
+        static readonly Regex TyJava = new Regex(@"\b(int|double|char|boolean|String|var|void)\b", RegexOptions.Compiled);
+        static readonly Regex LibJava = new Regex(@"\b(System|Math|Integer|Double|Character|Scanner|Random)\b", RegexOptions.Compiled);
+        Regex KwRx = KwCs, TyRx = TyCs, LibRx = LibCs;
+        public Language Lang
+        {
+            set
+            {
+                bool j = value == Language.Java;
+                KwRx = j ? KwJava : KwCs; TyRx = j ? TyJava : TyCs; LibRx = j ? LibJava : LibCs;
+                Box.IsJava = j;
+                Rehighlight();
+            }
+        }
         static readonly Regex StrRx = new Regex("[$@]?\"(?:\\\\.|[^\"\\\\\\n])*\"", RegexOptions.Compiled);
         static readonly Regex ChRx = new Regex(@"'(?:\\.|[^'\\\n])'", RegexOptions.Compiled);
         static readonly Regex LineComRx = new Regex(@"//[^\n]*", RegexOptions.Compiled);
@@ -299,6 +316,25 @@ namespace TinyCodeLab
                 Box.ResetHistory();
                 Rehighlight();
             }
+        }
+
+        /// <summary>Replaces the whole text so that Undo brings the old text back.</summary>
+        public void ReplaceAll(string text)
+        {
+            Box.Select(0, Box.TextLength);
+            Box.SelectedText = text;
+            Box.SelectionStart = 0; Box.SelectionLength = 0;
+            ClearErrorLine();
+            Rehighlight();
+        }
+
+        public void InsertImport(string line)
+        {
+            int ss = Box.SelectionStart, sl = Box.SelectionLength;
+            Box.Select(0, 0);
+            Box.SelectedText = line + "\n\n";
+            Box.Select(ss + line.Length + 2, sl);
+            Rehighlight();
         }
 
         public void SetFontSize(float pt)

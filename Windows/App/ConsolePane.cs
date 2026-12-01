@@ -93,6 +93,12 @@ namespace TinyCodeLab
             else Append("\n— התוכנית הסתיימה —\n", Gray);
         }
 
+        public void ShowNote(System.Collections.Generic.List<string> lines)
+        {
+            if (lines == null || lines.Count == 0) return;
+            Append("\nהערות מההמרה ל-C# (ייתכן שקשורות לשגיאה):\n" + string.Join("\n", lines.ConvertAll(l => "• " + l)) + "\n", Gray);
+        }
+
         public void ShowSyntaxError(CSError e)
         {
             Append("⚠ שגיאת תחביר בשורה " + e.Line + ":\n" + e.Msg + "\n\nהתוכנית לא הורצה. תקן את השורה המסומנת ונסה שוב.\n", Color.Firebrick);

@@ -50,6 +50,9 @@ namespace TinyCodeLab
             ResizeRedraw = true;
         }
 
+        bool isJava;
+        public bool IsJava { get { return isJava; } set { isJava = value; Invalidate(); } }
+
         public float FontSize { get { return fontSize; } set { fontSize = value; Relayout(); Invalidate(); } }
 
         public void Reset(string[] sourceLines)
@@ -325,7 +328,7 @@ namespace TinyCodeLab
                     string grp = vcols[gi].Group; int gj = gi, w = 0;
                     while (gj < vcols.Count && vcols[gj].Group == grp) { w += vcols[gj].Width; gj++; }
                     using (var gb = new SolidBrush(Color.FromArgb(60, 10, 110, 255))) g.FillRectangle(gb, vx[gi], 0, w, GroupH);
-                    Put(g, grp, small, Color.Black, vx[gi] + 6, 6, w - 10);
+                    Put(g, isJava && grp == "Main()" ? "main()" : grp, small, Color.Black, vx[gi] + 6, 6, w - 10);
                     gi = gj;
                 }
                 for (int ci = 0; ci < vcols.Count; ci++) Put(g, vcols[ci].Name, monoBold, Color.Black, vx[ci] + 4, GroupH + 3, vcols[ci].Width - 8);
