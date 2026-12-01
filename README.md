@@ -5,6 +5,8 @@ Write C# (or Java) on the left, see the output on the right. There is no real
 compiler and nothing to install: the code is run by a built-in interpreter for
 a teaching subset of the language.
 
+![Tiny Code Lab: code, memory view, trace table and output](docs/screenshot.png)
+
 ## Features
 
 - Code editor with syntax highlighting, auto-indent, code formatting and VS-style completion
