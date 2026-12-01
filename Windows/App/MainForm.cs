@@ -1,0 +1,563 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using TinyCodeLab.Interp;
+
+namespace TinyCodeLab
+{
+    sealed class MainForm : Form, IDebugDelegate
+    {
+        const string Starter = "using System;\n\nclass Program\n{\n    static void Main()\n    {\n        Console.WriteLine(\"Hello, World!\");\n    }\n}\n";
+
+        readonly AppSettings settings;
+        readonly CodeEditor editor = new CodeEditor();
+        readonly ConsolePane console = new ConsolePane();
+        readonly MemoryPanel memory = new MemoryPanel();
+        readonly TracePanel trace = new TracePanel();
+        readonly Panel body = new Panel { Dock = DockStyle.Fill };
+        readonly ToolStrip bar = new ToolStrip();
+        readonly ToolStrip snippetBar = new ToolStrip();
+        readonly MenuStrip menu = new MenuStrip();
+        ToolStripButton runBtn, stepRunBtn, stopBtn, formatBtn, stepBtn, overBtn, autoBtn, contBtn, outBtn, memBtn, traceBtn;
+        ToolStripSeparator stepSep;
+        List<SnippetRecord> snippets;
+        SnippetEditorForm snippetForm;
+        ToolStripMenuItem snippetMenuItem;
+        readonly System.Windows.Forms.Timer saveTimer = new System.Windows.Forms.Timer { Interval = 1200 };
+
+        bool showOutput, showMemory, showTrace, showSnippetBar;
+        float fontPt;
+        string currentPath;
+        string savedText;
+
+        // run state
+        Interpreter interp;
+        bool running, debugging, autoPlaying;
+        SemaphoreSlim resumeSem;
+        DebugAction pendingAction;
+        readonly List<Control> oldSplits = new List<Control>();
+
+        public MainForm()
+        {
+            settings = AppSettings.Load();
+            Text = "Tiny Code Lab";
+            Font = new Font("Segoe UI", 9f);
+            fontPt = settings.FontSize >= 8 && settings.FontSize <= 40 ? settings.FontSize : 12;
+            showOutput = settings.ShowOutput; showMemory = settings.ShowMemory; showTrace = settings.ShowTrace;
+            showSnippetBar = settings.ShowSnippetBar;
+            snippets = settings.Snippets ?? SnippetStore.Defaults();
+
+            ClientSize = new Size(Math.Max(settings.WinW, 800), Math.Max(settings.WinH, 560));
+            if (settings.WinX >= 0 && settings.WinY >= 0)
+            {
+                var r = new Rectangle(settings.WinX, settings.WinY, 200, 100);
+                if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(r))) { StartPosition = FormStartPosition.Manual; Location = new Point(settings.WinX, settings.WinY); }
+            }
+            if (settings.Maximized) WindowState = FormWindowState.Maximized;
+
+            BuildMenu();
+            BuildToolbar();
+            BuildSnippetBar();
+            Controls.Add(body);
+            Controls.Add(snippetBar);
+            Controls.Add(bar);
+            Controls.Add(menu);
+            MainMenuStrip = menu;
+            KeyPreview = true;
+
+            editor.CodeText = string.IsNullOrEmpty(settings.LastCode) ? Starter : settings.LastCode;
+            savedText = editor.CodeText;
+            editor.UserChanged += (s, e) => { saveTimer.Stop(); saveTimer.Start(); UpdateTitle(); };
+            saveTimer.Tick += (s, e) => { saveTimer.Stop(); settings.LastCode = editor.CodeText; settings.Save(); };
+            ApplyFont();
+            console.Host = this;
+            console.NeedsVisible = () => { if (!showOutput) { showOutput = true; ApplyLayout(); UpdateToggles(); } };
+            ApplyLayout();
+            ApplySnippetBar();
+            UpdateToggles();
+            SetRunning(false);
+            UpdateTitle();
+
+            Shown += (s, e) =>
+            {
+                editor.Rehighlight();
+                editor.Box.Focus();
+                var t = new System.Windows.Forms.Timer { Interval = 3000 };
+                t.Tick += (s2, e2) => { t.Stop(); t.Dispose(); Updater.Check(this, settings, false); };
+                t.Start();
+            };
+            FormClosing += OnClosing;
+        }
+
+        // ---------- UI construction ----------
+
+        ToolStripButton Btn(string text, EventHandler click, string tip = null)
+        {
+            var b = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = tip, Margin = new Padding(2, 1, 2, 2), Padding = new Padding(4, 2, 4, 2) };
+            b.Click += click;
+            return b;
+        }
+
+        void BuildToolbar()
+        {
+            bar.GripStyle = ToolStripGripStyle.Hidden;
+            runBtn = Btn("▶ הרץ", (s, e) => RunOrContinue(), "הרצת התוכנית (F5)");
+            stepRunBtn = Btn("הרץ בשלבים", (s, e) => StartRun(true), "הרצה שורה אחרי שורה (F6)");
+            stopBtn = Btn("■ עצור", (s, e) => StopProgram(), "עצירה (Shift+F5)");
+            stepSep = new ToolStripSeparator();
+            stepBtn = Btn("צעד", (s, e) => { autoPlaying = false; Resume(DebugAction.StepInto); }, "צעד אחד, גם לתוך פונקציה (F11)");
+            overBtn = Btn("מעל", (s, e) => { autoPlaying = false; Resume(DebugAction.StepOver); }, "צעד מעל קריאה לפונקציה (F10)");
+            autoBtn = Btn("אוטומטי", (s, e) => ToggleAuto(), "הרצה בשלבים אוטומטית");
+            contBtn = Btn("המשך", (s, e) => Resume(DebugAction.Run), "המשך עד הסוף (F5)");
+            formatBtn = Btn("סדר קוד", (s, e) => FormatCode(), "סידור הזחות הקוד (Ctrl+Shift+F)");
+            outBtn = Btn("פלט", (s, e) => { showOutput = !showOutput; ApplyLayout(); UpdateToggles(); });
+            memBtn = Btn("זיכרון", (s, e) => { showMemory = !showMemory; ApplyLayout(); UpdateToggles(); });
+            traceBtn = Btn("טבלת מעקב", (s, e) => { showTrace = !showTrace; ApplyLayout(); UpdateToggles(); });
+            bar.Items.AddRange(new ToolStripItem[] { runBtn, stepRunBtn, stopBtn, stepSep, stepBtn, overBtn, autoBtn, contBtn,
+                new ToolStripSeparator(), formatBtn, new ToolStripSeparator(), outBtn, memBtn, traceBtn });
+        }
+
+        void BuildMenu()
+        {
+            Func<string, Keys, EventHandler, ToolStripMenuItem> mi = (t, k, h) =>
+            {
+                var m = new ToolStripMenuItem(t) { ShortcutKeys = k };
+                m.Click += h;
+                return m;
+            };
+            var file = new ToolStripMenuItem("File");
+            file.DropDownItems.Add(mi("New", Keys.Control | Keys.N, (s, e) => NewFile()));
+            file.DropDownItems.Add(mi("Open…", Keys.Control | Keys.O, (s, e) => OpenFile()));
+            file.DropDownItems.Add(new ToolStripSeparator());
+            file.DropDownItems.Add(mi("Save", Keys.Control | Keys.S, (s, e) => SaveFile(false)));
+            file.DropDownItems.Add(mi("Save As…", Keys.Control | Keys.Shift | Keys.S, (s, e) => SaveFile(true)));
+            file.DropDownItems.Add(new ToolStripSeparator());
+            file.DropDownItems.Add(mi("Exit", Keys.Alt | Keys.F4, (s, e) => Close()));
+            var code = new ToolStripMenuItem("Code");
+            code.DropDownItems.Add(mi("Run", Keys.F5, (s, e) => RunOrContinue()));
+            code.DropDownItems.Add(mi("Run Step by Step", Keys.F6, (s, e) => StartRun(true)));
+            code.DropDownItems.Add(mi("Step", Keys.F11, (s, e) => { if (debugging) { autoPlaying = false; Resume(DebugAction.StepInto); } }));
+            code.DropDownItems.Add(mi("Step Over", Keys.F10, (s, e) => { if (debugging) { autoPlaying = false; Resume(DebugAction.StepOver); } }));
+            code.DropDownItems.Add(mi("Stop", Keys.Shift | Keys.F5, (s, e) => StopProgram()));
+            code.DropDownItems.Add(new ToolStripSeparator());
+            code.DropDownItems.Add(mi("Format Code", Keys.Control | Keys.Shift | Keys.F, (s, e) => FormatCode()));
+            var view = new ToolStripMenuItem("View");
+            view.DropDownItems.Add(mi("Bigger Text", Keys.Control | Keys.Oemplus, (s, e) => Zoom(1)));
+            view.DropDownItems.Add(mi("Smaller Text", Keys.Control | Keys.OemMinus, (s, e) => Zoom(-1)));
+            view.DropDownItems.Add(mi("Actual Size", Keys.Control | Keys.D0, (s, e) => { fontPt = 12; ApplyFont(); }));
+            view.DropDownItems.Add(new ToolStripSeparator());
+            snippetMenuItem = mi("Show Snippet Bar", Keys.None, (s, e) => { showSnippetBar = !showSnippetBar; ApplySnippetBar(); });
+            view.DropDownItems.Add(snippetMenuItem);
+            var help = new ToolStripMenuItem("Help");
+            help.DropDownItems.Add(mi("Check for Updates…", Keys.None, (s, e) => Updater.Check(this, settings, true)));
+            help.DropDownItems.Add(mi("About Tiny Code Lab", Keys.None, (s, e) =>
+                MessageBox.Show(this, "Tiny Code Lab " + Updater.CurrentVersion + "\nסביבה קטנה ללימוד תכנות ב-C#\nhttps://github.com/udiweinstein/tiny-code-lab", "About")));
+            menu.Items.AddRange(new ToolStripItem[] { file, code, view, help });
+        }
+
+        void BuildSnippetBar()
+        {
+            snippetBar.GripStyle = ToolStripGripStyle.Hidden;
+            RebuildSnippetBar();
+        }
+
+        void RebuildSnippetBar()
+        {
+            snippetBar.Items.Clear();
+            var edit = Btn("✎", (s, e) => OpenSnippetEditor(), "עריכת רשימת הקוד המוכן: הוספה, מחיקה, עריכה והסתרה");
+            snippetBar.Items.Add(edit);
+            snippetBar.Items.Add(new ToolStripLabel("הוספת קוד מוכן:") { ForeColor = Color.DimGray });
+            for (int i = 0; i < snippets.Count; i++)
+            {
+                var r = snippets[i];
+                if (!r.Enabled) continue;
+                var rec = r;
+                var b = Btn(string.IsNullOrEmpty(r.Label) ? r.Name : r.Label, (s, e) => PerformSnippet(rec),
+                    r.Name + (string.IsNullOrEmpty(r.Text) ? "" : "\n\n" + (r.Text.Length > 300 ? r.Text.Substring(0, 300) : r.Text)));
+                snippetBar.Items.Add(b);
+            }
+        }
+
+        void OpenSnippetEditor()
+        {
+            if (snippetForm == null)
+            {
+                snippetForm = new SnippetEditorForm(snippets);
+                snippetForm.Changed = list =>
+                {
+                    snippets = list; settings.Snippets = list; settings.Save(); RebuildSnippetBar();
+                };
+                snippetForm.Try = r => PerformSnippet(r);
+            }
+            else snippetForm.Reload(snippets);
+            if (!snippetForm.Visible) snippetForm.Show(this);
+            snippetForm.BringToFront();
+        }
+
+        void PerformSnippet(SnippetRecord r)
+        {
+            if (editor.Box.ReadOnly) { System.Media.SystemSounds.Beep.Play(); return; }
+            editor.Box.Focus();
+            string text = r.Text;
+            if (r.Builtin == "array")
+            {
+                string t = editor.CodeText;
+                string name = new[] { "arr", "nums", "numbers", "data" }.FirstOrDefault(n => !Regex.IsMatch(t, @"\b" + n + @"\b")) ?? "arr2";
+                text = Regex.Replace(text, @"\barr\b", name);
+            }
+            else if (r.Builtin == "printarray")
+            {
+                if (Regex.IsMatch(editor.CodeText, @"static\s+void\s+PrintArray\s*\(")) { System.Media.SystemSounds.Beep.Play(); return; }
+            }
+            editor.Box.InsertSnippet(text);
+            editor.Rehighlight();
+        }
+
+        void ApplySnippetBar()
+        {
+            snippetBar.Visible = showSnippetBar;
+            snippetMenuItem.Checked = showSnippetBar;
+            settings.ShowSnippetBar = showSnippetBar;
+        }
+
+        // ---------- layout ----------
+
+        SplitContainer Split(Control a, Control b, Orientation o, double frac)
+        {
+            var sc = new SplitContainer { Dock = DockStyle.Fill, Orientation = o, SplitterWidth = 5 };
+            a.Dock = DockStyle.Fill; b.Dock = DockStyle.Fill;
+            sc.Panel1.Controls.Add(a); sc.Panel2.Controls.Add(b);
+            bool set = false;
+            EventHandler apply = (s, e) =>
+            {
+                if (set) return;
+                int total = o == Orientation.Vertical ? sc.Width : sc.Height;
+                if (total < 150) return;
+                set = true;
+                try { sc.SplitterDistance = Math.Max(sc.Panel1MinSize, Math.Min((int)(total * frac), total - sc.Panel2MinSize - sc.SplitterWidth)); } catch { }
+            };
+            sc.SizeChanged += apply;
+            sc.HandleCreated += apply;
+            oldSplits.Add(sc);
+            return sc;
+        }
+
+        void ApplyLayout()
+        {
+            bool hadFocus = editor.Box.Focused;
+            body.SuspendLayout();
+            body.Controls.Clear();
+            foreach (var c in new Control[] { editor, console.Box, memory, trace }) if (c.Parent != null) c.Parent.Controls.Remove(c);
+            foreach (var sc in oldSplits) sc.Dispose();
+            oldSplits.Clear();
+            bool outputUnderCode = showOutput && showMemory && showTrace;
+            console.Box.Dock = DockStyle.Fill; editor.Dock = DockStyle.Fill; memory.Dock = DockStyle.Fill; trace.Dock = DockStyle.Fill;
+            Control left = editor;
+            if (outputUnderCode) left = Split(editor, console.Box, Orientation.Horizontal, 0.62);
+            var right = new List<Control>();
+            if (showMemory) right.Add(memory);
+            if (showTrace) right.Add(trace);
+            if (showOutput && !outputUnderCode) right.Add(console.Box);
+            Control root = left;
+            if (right.Count > 0)
+            {
+                bool onlyOutput = right.Count == 1 && !showMemory && !showTrace;
+                Control rightC = right.Count == 1 ? right[0]
+                    : Split(right[0], right[1], Orientation.Horizontal, (showOutput && !outputUnderCode) ? 0.62 : 0.5);
+                root = Split(left, rightC, Orientation.Vertical, onlyOutput ? 0.55 : (showTrace ? 0.34 : 0.45));
+            }
+            root.Dock = DockStyle.Fill;
+            body.Controls.Add(root);
+            body.ResumeLayout(true);
+            if (hadFocus) editor.Box.Focus();
+            console.FocusIfWaiting();
+            settings.ShowOutput = showOutput; settings.ShowMemory = showMemory; settings.ShowTrace = showTrace;
+        }
+
+        void UpdateToggles()
+        {
+            Action<ToolStripButton, bool> mark = (b, on) => { b.BackColor = on ? Color.FromArgb(125, 205, 140) : SystemColors.Control; b.Checked = on; };
+            mark(outBtn, showOutput); mark(memBtn, showMemory); mark(traceBtn, showTrace);
+        }
+
+        void ApplyFont()
+        {
+            fontPt = Math.Max(8, Math.Min(40, fontPt));
+            editor.SetFontSize(fontPt);
+            console.SetFontSize(fontPt);
+            memory.FontSize = Math.Max(8, fontPt - 2);
+            trace.FontSize = Math.Max(8, fontPt - 2);
+            settings.FontSize = (int)fontPt;
+        }
+
+        void Zoom(int d) { fontPt += d; ApplyFont(); }
+
+        // ---------- running ----------
+
+        void RunOrContinue()
+        {
+            if (running && debugging) { Resume(DebugAction.Run); return; }
+            StartRun(false);
+        }
+
+        void SetRunning(bool r)
+        {
+            running = r;
+            runBtn.Enabled = !r || debugging;
+            stepRunBtn.Enabled = !r;
+            stopBtn.Enabled = r;
+            formatBtn.Enabled = !r;
+            UpdateButtons();
+        }
+
+        void UpdateButtons()
+        {
+            bool dbg = running && debugging;
+            stepSep.Visible = dbg;
+            foreach (var b in new[] { stepBtn, overBtn, autoBtn, contBtn }) b.Visible = dbg;
+            bool paused = dbg && resumeSem != null;
+            stepBtn.Enabled = paused; overBtn.Enabled = paused; contBtn.Enabled = paused;
+            autoBtn.Enabled = dbg;
+            autoBtn.Text = autoPlaying ? "⏸ מושהה" : "אוטומטי";
+            autoBtn.Text = autoPlaying ? "עצור אוטומטי" : "אוטומטי";
+            runBtn.Enabled = !running || dbg;
+        }
+
+        void StartRun(bool debug)
+        {
+            if (running) return;
+            editor.ClearErrorLine();
+            editor.ClearCurrentLine();
+            console.Reset();
+            memory.Reset();
+            string source = editor.CodeText;
+            trace.Reset(source.Split('\n'));
+            Interp.Program prog;
+            try { prog = Api.ParseProgram(source); }
+            catch (CSError e)
+            {
+                console.ShowSyntaxError(e);
+                editor.MarkErrorLine(e.Line);
+                return;
+            }
+            var ip = new Interpreter(prog, console);
+            interp = ip;
+            ip.OnFinish = snap => SafeInvoke(() => { memory.UpdateSnapshot(snap, false); trace.Add(snap); });
+            debugging = debug;
+            autoPlaying = false;
+            resumeSem = null;
+            if (debug)
+            {
+                ip.Debug = this;
+                if (!showMemory && !showTrace) { showMemory = true; ApplyLayout(); UpdateToggles(); }
+                editor.Box.ReadOnly = true;
+            }
+            else
+            {
+                ip.Debug = new Recorder(this);
+                ip.CaptureEndAlways = true;
+            }
+            SetRunning(true);
+            console.StartRun();
+            var t = new Thread(() =>
+            {
+                CSError err = null;
+                try { ip.Run(); }
+                catch (CSError e) { err = e; }
+                catch (Exception ex) { err = new CSError(ErrKind.Runtime, "שגיאה פנימית: " + ex.Message, 0); }
+                SafeInvoke(() => Finished(err));
+            }, 256 * 1024 * 1024);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void SafeInvoke(Action a)
+        {
+            try { if (!IsDisposed && IsHandleCreated) BeginInvoke(a); } catch { }
+        }
+
+        void Finished(CSError err)
+        {
+            console.EndRun(err);
+            if (err != null && err.Kind != ErrKind.Stopped) editor.MarkErrorLine(err.Line);
+            debugging = false;
+            autoPlaying = false;
+            resumeSem = null;
+            editor.ClearCurrentLine();
+            editor.Box.ReadOnly = false;
+            SetRunning(false);
+            interp = null;
+        }
+
+        void StopProgram()
+        {
+            if (!running) return;
+            if (interp != null) interp.StopRequested = true;
+            autoPlaying = false;
+            console.CancelInput();
+            var sem = resumeSem;
+            if (sem != null) { resumeSem = null; pendingAction = DebugAction.Stop; sem.Release(); }
+            UpdateButtons();
+        }
+
+        // ---------- step by step ----------
+
+        /// <summary>Called on the interpreter thread; blocks until the user presses a step button.</summary>
+        public DebugAction Paused(MemSnapshot snapshot)
+        {
+            var sem = new SemaphoreSlim(0);
+            SafeInvoke(() => ShowPause(snapshot, sem));
+            sem.Wait();
+            return pendingAction;
+        }
+
+        void ShowPause(MemSnapshot snap, SemaphoreSlim sem)
+        {
+            if (!debugging) { pendingAction = DebugAction.Stop; sem.Release(); return; }
+            resumeSem = sem;
+            console.Flush();
+            memory.UpdateSnapshot(snap);
+            trace.Add(snap);
+            editor.MarkCurrentLine(snap.Line);
+            UpdateButtons();
+            if (autoPlaying)
+            {
+                var tm = new System.Windows.Forms.Timer { Interval = 550 };
+                tm.Tick += (s, e) =>
+                {
+                    tm.Stop(); tm.Dispose();
+                    if (autoPlaying && ReferenceEquals(resumeSem, sem)) Resume(DebugAction.StepInto);
+                };
+                tm.Start();
+            }
+        }
+
+        void Resume(DebugAction action)
+        {
+            var sem = resumeSem;
+            if (sem == null) return;
+            resumeSem = null;
+            pendingAction = action;
+            if (action == DebugAction.Run) autoPlaying = false;
+            editor.ClearCurrentLine();
+            UpdateButtons();
+            sem.Release();
+        }
+
+        void ToggleAuto()
+        {
+            if (!debugging) return;
+            autoPlaying = !autoPlaying;
+            UpdateButtons();
+            if (autoPlaying) Resume(DebugAction.StepInto);
+        }
+
+        /// <summary>Records every step of a normal run (non-blocking) so the trace table is filled without stepping.</summary>
+        sealed class Recorder : IDebugDelegate
+        {
+            readonly MainForm app; int count; const int Limit = 300;
+            public Recorder(MainForm a) { app = a; }
+            public DebugAction Paused(MemSnapshot snap)
+            {
+                count++;
+                app.SafeInvoke(() => app.trace.Add(snap));
+                if (count >= Limit) { app.SafeInvoke(() => app.trace.MarkTruncated()); return DebugAction.Run; }
+                return DebugAction.StepInto;
+            }
+        }
+
+        // ---------- code / files ----------
+
+        void FormatCode()
+        {
+            if (running) return;
+            int line = editor.Box.GetLineFromCharIndex(editor.Box.SelectionStart);
+            string formatted = CodeFormatter.Format(editor.CodeText);
+            if (formatted == editor.CodeText) return;
+            editor.CodeText = formatted;
+            int ci = editor.Box.GetFirstCharIndexFromLine(Math.Min(line, editor.Box.Lines.Length - 1));
+            if (ci >= 0) editor.Box.SelectionStart = ci;
+            UserChangedNow();
+        }
+
+        void UserChangedNow() { saveTimer.Stop(); saveTimer.Start(); UpdateTitle(); }
+
+        void UpdateTitle()
+        {
+            Text = (currentPath != null ? Path.GetFileName(currentPath) + (editor.CodeText != savedText ? " •" : "") + " — " : "") + "Tiny Code Lab";
+        }
+
+        bool ConfirmDiscard()
+        {
+            if (editor.CodeText == savedText) return true;
+            return MessageBox.Show(this, "יש שינויים בקוד שלא נשמרו לקובץ.", "להמשיך בלי לשמור?", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK;
+        }
+
+        void NewFile()
+        {
+            if (running || !ConfirmDiscard()) return;
+            currentPath = null;
+            editor.CodeText = Starter;
+            savedText = Starter;
+            UserChangedNow();
+        }
+
+        void OpenFile()
+        {
+            if (running || !ConfirmDiscard()) return;
+            using (var dlg = new OpenFileDialog { Filter = "C# (*.cs)|*.cs|All files|*.*" })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    string text = File.ReadAllText(dlg.FileName).Replace("\r\n", "\n");
+                    currentPath = dlg.FileName;
+                    editor.CodeText = text;
+                    savedText = editor.CodeText;
+                    UserChangedNow();
+                }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "לא ניתן לפתוח את הקובץ"); }
+            }
+        }
+
+        void SaveFile(bool asNew)
+        {
+            string path = currentPath;
+            if (path == null || asNew)
+            {
+                using (var dlg = new SaveFileDialog { Filter = "C# (*.cs)|*.cs", FileName = path != null ? Path.GetFileName(path) : "Program.cs" })
+                {
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    path = dlg.FileName;
+                }
+            }
+            try
+            {
+                File.WriteAllText(path, editor.CodeText.Replace("\n", "\r\n"), new System.Text.UTF8Encoding(false));
+                currentPath = path;
+                savedText = editor.CodeText;
+                UpdateTitle();
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "השמירה נכשלה"); }
+        }
+
+        void OnClosing(object sender, FormClosingEventArgs e)
+        {
+            if (running) { StopProgram(); }
+            settings.LastCode = editor.CodeText;
+            settings.Snippets = snippets;
+            settings.Maximized = WindowState == FormWindowState.Maximized;
+            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            settings.WinX = b.X; settings.WinY = b.Y;
+            settings.WinW = WindowState == FormWindowState.Normal ? ClientSize.Width : settings.WinW;
+            settings.WinH = WindowState == FormWindowState.Normal ? ClientSize.Height : settings.WinH;
+            settings.Save();
+        }
+    }
+}
