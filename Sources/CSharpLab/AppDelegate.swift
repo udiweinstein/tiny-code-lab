@@ -25,22 +25,27 @@ public class Main {
 
 func starter(for language: Language) -> String { language == .java ? starterJava : starterCSharp }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, DebugDelegate {
+/// One code window: its own editor, output, memory view and running program. The app can have several.
+final class LabWindowController: NSObject, NSWindowDelegate, DebugDelegate {
+    weak var owner: AppDelegate?
+    var isPrimary = true
+    var cascadeFrom: NSWindow?
+    var snippetObserver: NSObjectProtocol?
+    static var sharedSnippetEditor: SnippetEditor?
     var window: NSWindow!
     let editor = EditorPane()
     let console = ConsolePane()
     var runButton: NSButton!
+    var newButton: NSButton!
     var stopButton: NSButton!
     var formatButton: NSButton!
     var completeButton: NSButton!
     var snippets: [SnippetRecord] = SnippetStore.load()
     var snippetRow: NSStackView!
     var snippetEditButton: NSButton!
-    var snippetEditor: SnippetEditor?
     var snippetContainer: NSView!
     var snippetHeight: NSLayoutConstraint!
     var showSnippetBar = true
-    var snippetMenuItem: NSMenuItem?
     var debugButton: NSButton!
     var stepButton: NSButton!
     var overButton: NSButton!
@@ -67,7 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
     var resumeSem: DispatchSemaphore?
     var pendingAction: DebugAction = .stepInto
     var completionEnabled = true
-    var completeMenuItem: NSMenuItem?
     var interpreter: Interpreter?
     var running = false
     var currentURL: URL?
@@ -77,10 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
     var savedText = starterCSharp
     var fontSize: CGFloat = 14
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        buildMenu()
+    func start() {
         buildWindow()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in Updater.check(manual: false, window: self?.window) }
         let d = UserDefaults.standard
         if d.object(forKey: "fontSize") != nil { fontSize = CGFloat(d.double(forKey: "fontSize")) }
         applyFontSize()
@@ -93,21 +95,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         traceView.language = language
         languageControl.selectedSegment = language == .java ? 1 : 0
         applyLanguageUI()
-        editor.text = d.string(forKey: "lastCode") ?? starter(for: language)
+        // the first window brings back the code of the last session; new windows start clean
+        editor.text = isPrimary ? (d.string(forKey: "lastCode") ?? starter(for: language)) : starter(for: language)
         savedText = editor.text
         editor.onChange = { [weak self] in
             guard let self = self else { return }
             UserDefaults.standard.set(self.editor.text, forKey: "lastCode")
+        }
+        snippetObserver = NotificationCenter.default.addObserver(forName: .snippetsChanged, object: nil, queue: .main) { [weak self] n in
+            guard let self = self, let list = n.object as? [SnippetRecord] else { return }
+            self.snippets = list
+            self.rebuildSnippetBar()
         }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(editor.textView)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // MARK: Closing
 
-    func applicationWillTerminate(_ notification: Notification) {
-        interpreter?.stopRequested = true
+    /// Asks "save changes?" when the code was changed since the last save. False = the user cancelled.
+    func confirmClose() -> Bool {
+        if editor.text == savedText { return true }
+        window.makeKeyAndOrderFront(nil)
+        let name = currentURL?.lastPathComponent ?? "קוד ללא שם"
+        let a = NSAlert()
+        a.messageText = "לשמור את השינויים ב-\"\(name)\"?"
+        a.informativeText = "אם לא תשמור, השינויים יאבדו."
+        a.addButton(withTitle: "שמור")
+        a.addButton(withTitle: "אל תשמור")
+        a.addButton(withTitle: "ביטול")
+        switch a.runModal() {
+        case .alertFirstButtonReturn: return save()
+        case .alertSecondButtonReturn: return true
+        default: return false
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { confirmClose() }
+
+    func windowWillClose(_ notification: Notification) {
+        stopProgram()
+        if let o = snippetObserver { NotificationCenter.default.removeObserver(o); snippetObserver = nil }
+        owner?.closed(self)
+    }
+
+    /// Menu checkmarks differ per window.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleSnippetBar) { item.state = showSnippetBar ? .on : .off }
+        if item.action == #selector(toggleCompletion) { item.state = completionEnabled ? .on : .off }
+        return true
     }
 
     // MARK: Window
@@ -118,9 +155,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
                           backing: .buffered, defer: false)
         window.title = "Tiny Code Lab"
         window.minSize = NSSize(width: 980, height: 420)
-        window.setFrameAutosaveName("MainWindow")
+        window.isReleasedWhenClosed = false
         window.delegate = self
-        if !window.setFrameUsingName("MainWindow") { window.center() }
+        if isPrimary {
+            window.setFrameAutosaveName("MainWindow")
+            if !window.setFrameUsingName("MainWindow") { window.center() }
+        } else if let o = cascadeFrom {
+            window.setFrame(NSRect(origin: o.frame.origin, size: o.frame.size), display: false)
+            var tl = NSPoint(x: o.frame.minX + 28, y: o.frame.maxY - 28)
+            if let vis = (o.screen ?? NSScreen.main)?.visibleFrame {
+                tl.y = max(tl.y, vis.minY + o.frame.height)
+                tl.x = min(tl.x, vis.maxX - o.frame.width)
+            }
+            window.setFrameTopLeftPoint(tl)
+        } else { window.center() }
         // make sure the window is tall enough (also for an older saved size)
         if let vis = (window.screen ?? NSScreen.main)?.visibleFrame {
             var f = window.frame
@@ -143,6 +191,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         runButton.keyEquivalent = "r"
         runButton.keyEquivalentModifierMask = .command
         runButton.toolTip = "הרץ את התוכנית (⌘R)"
+
+        newButton = NSButton(title: "  חדש", target: self, action: #selector(newWindow))
+        newButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        newButton.imagePosition = .imageLeading
+        newButton.bezelStyle = .rounded
+        newButton.toolTip = "פותח חלון חדש לקוד חדש, בלי לסגור את הקיים (⌘N)"
 
         stopButton = NSButton(title: "  עצור", target: self, action: #selector(stopProgram))
         stopButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)
@@ -193,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         let gap = NSView()
         gap.translatesAutoresizingMaskIntoConstraints = false
         gap.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        let bar = NSStackView(views: [languageControl, gap0, runButton, debugButton, stopButton, gap, formatButton, completeButton, gap2,
+        let bar = NSStackView(views: [languageControl, gap0, newButton, runButton, debugButton, stopButton, gap, formatButton, completeButton, gap2,
                                       stepButton, overButton, autoButton, continueButton, outputButton, memoryButton, traceButton])
         bar.orientation = .horizontal
         bar.spacing = 8
@@ -292,6 +346,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         ])
         content.layoutSubtreeIfNeeded()
         if UserDefaults.standard.object(forKey: "showSnippetBar") != nil { showSnippetBar = UserDefaults.standard.bool(forKey: "showSnippetBar") }
+        editor.textView.commandLookup = { [weak self] word in
+            let w = word.lowercased()
+            return self?.snippets.first { ($0.command ?? "").lowercased() == w }
+        }
+        editor.textView.onCommand = { [weak self] r in self?.performSnippet(r) }
         rebuildSnippetBar()
         applySnippetBar()
         applyLayout()
@@ -538,14 +597,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         return a.runModal() == .alertFirstButtonReturn
     }
 
-    @objc func newFile() {
-        guard confirmDiscard() else { return }
-        currentURL = nil
-        let code = starter(for: language)
-        editor.text = code
-        savedText = code
-        applyLanguageUI()
-        UserDefaults.standard.set(code, forKey: "lastCode")
+    @objc func newWindow() {
+        owner?.openWindow(from: window)
     }
 
     @objc func openFile() {
@@ -571,27 +624,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         UserDefaults.standard.set(s, forKey: "lastCode")
     }
 
-    @objc func saveFile() {
-        if let url = currentURL { write(to: url) } else { saveFileAs() }
+    @objc func saveFile() { _ = save() }
+    @objc func saveFileAs() { _ = saveAs() }
+
+    /// Saves to the current file (or asks for one). False = cancelled or failed.
+    func save() -> Bool {
+        if let url = currentURL { return write(to: url) }
+        return saveAs()
     }
 
-    @objc func saveFileAs() {
+    func saveAs() -> Bool {
         let p = NSSavePanel()
         p.allowedContentTypes = [.init(filenameExtension: language == .java ? "java" : "cs") ?? .plainText]
         p.nameFieldStringValue = currentURL?.lastPathComponent ?? (language == .java ? "Main.java" : "Program.cs")
-        guard p.runModal() == .OK, let url = p.url else { return }
-        write(to: url)
+        guard p.runModal() == .OK, let url = p.url else { return false }
+        return write(to: url)
     }
 
-    func write(to url: URL) {
+    func write(to url: URL) -> Bool {
         do {
             try editor.text.write(to: url, atomically: true, encoding: .utf8)
             currentURL = url
             savedText = editor.text
             applyLanguageUI()
+            return true
         } catch {
             let a = NSAlert(error: error)
             a.runModal()
+            return false
         }
     }
 
@@ -613,7 +673,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
         completeButton.toolTip = completionEnabled
             ? "השלמה אוטומטית דולקת: הצעות קופצות תוך כדי הקלדה (Tab/Enter לבחירה, Ctrl+Space לפתיחה ידנית). לחץ כדי לכבות. טיפ: cw או cr + Tab"
             : "השלמה אוטומטית כבויה. לחץ כדי להדליק"
-        completeMenuItem?.state = completionEnabled ? .on : .off
     }
 
     // MARK: Snippet bar (editable list)
@@ -645,21 +704,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
     @objc func checkForUpdates() { Updater.check(manual: true, window: window) }
 
     @objc func openSnippetEditor() {
-        if snippetEditor == nil {
-            let ed = SnippetEditor(records: snippets)
-            ed.onChange = { [weak self] list in
-                self?.snippets = list
-                self?.rebuildSnippetBar()
-            }
-            ed.onTry = { [weak self] r in
-                self?.window.makeKeyAndOrderFront(nil)
-                self?.performSnippet(r)
-            }
-            snippetEditor = ed
+        let ed: SnippetEditor
+        if let e = LabWindowController.sharedSnippetEditor {
+            ed = e
+            e.reload(snippets)
         } else {
-            snippetEditor?.records = snippets
+            ed = SnippetEditor(records: snippets)
+            LabWindowController.sharedSnippetEditor = ed
         }
-        snippetEditor?.show()
+        // one list for all windows: a change is passed on to every window
+        ed.onChange = { list in NotificationCenter.default.post(name: .snippetsChanged, object: list) }
+        ed.onTry = { [weak self] r in
+            self?.window.makeKeyAndOrderFront(nil)
+            self?.performSnippet(r)
+        }
+        ed.show()
     }
 
     @objc func insertRecord(_ sender: NSButton) {
@@ -803,101 +862,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Debu
     func applySnippetBar() {
         snippetContainer.isHidden = !showSnippetBar
         snippetHeight.constant = showSnippetBar ? 34 : 0
-        snippetMenuItem?.state = showSnippetBar ? .on : .off
-    }
-
-    // MARK: Menu
-
-    func buildMenu() {
-        let main = NSMenu()
-        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
-            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            i.keyEquivalentModifierMask = mods
-            if let t = target { i.target = t }
-            return i
-        }
-        func submenu(_ title: String, _ items: [NSMenuItem]) {
-            let m = NSMenu(title: title)
-            items.forEach { m.addItem($0) }
-            let host = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            host.submenu = m
-            main.addItem(host)
-        }
-        submenu("Tiny Code Lab", [
-            item("About Tiny Code Lab", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
-            item("Check for Updates…", #selector(checkForUpdates), target: self),
-            .separator(),
-            item("Hide Tiny Code Lab", #selector(NSApplication.hide(_:)), "h"),
-            .separator(),
-            item("Quit Tiny Code Lab", #selector(NSApplication.terminate(_:)), "q"),
-        ])
-        submenu("File", [
-            item("New", #selector(newFile), "n", target: self),
-            item("Open…", #selector(openFile), "o", target: self),
-            .separator(),
-            item("Save", #selector(saveFile), "s", target: self),
-            item("Save As…", #selector(saveFileAs), "s", [.command, .shift], target: self),
-            .separator(),
-            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
-        ])
-        submenu("Edit", [
-            item("Undo", Selector(("undo:")), "z"),
-            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
-            .separator(),
-            item("Cut", #selector(NSText.cut(_:)), "x"),
-            item("Copy", #selector(NSText.copy(_:)), "c"),
-            item("Paste", #selector(NSText.paste(_:)), "v"),
-            item("Select All", #selector(NSText.selectAll(_:)), "a"),
-            .separator(),
-            item("Find…", #selector(NSResponder.performTextFinderAction(_:)), "f"),
-        ])
-        (main.items.last?.submenu?.items.last).map { $0.tag = Int(NSTextFinder.Action.showFindInterface.rawValue) }
-        submenu("Language", [
-            item("C#", #selector(chooseCSharp), "1", target: self),
-            item("Java", #selector(chooseJava), "2", target: self),
-        ])
-        submenu("Code", [
-            item("Format Code", #selector(formatCode), "f", [.command, .shift], target: self),
-            item("Auto Complete", #selector(toggleCompletion), "", target: self),
-            item("Insert Print + Read", #selector(insertPrintAndRead), "", target: self),
-            item("Insert for Loop", #selector(insertForLoop), "", target: self),
-        ])
-        completeMenuItem = main.items.last?.submenu?.items.first(where: { $0.title == "Auto Complete" })
-        submenu("Debug", [
-            item("Start Step-by-Step", #selector(startDebug), "r", [.command, .shift], target: self),
-            item("Step", #selector(stepInto), "'", target: self),
-            item("Step Over", #selector(stepOver), ";", target: self),
-            item("Continue", #selector(continueRun), "", target: self),
-            item("Show/Hide Output", #selector(toggleOutput), "", target: self),
-            item("Show/Hide Memory", #selector(toggleMemory), "", target: self),
-            item("Show/Hide Trace Table", #selector(toggleTrace), "", target: self),
-        ])
-        submenu("Run", [
-            item("Run", #selector(runProgram), "r", target: self),
-            item("Stop", #selector(stopProgram), ".", target: self),
-        ])
-        submenu("View", [
-            item("Bigger Text", #selector(zoomIn), "+", target: self),
-            item("Smaller Text", #selector(zoomOut), "-", target: self),
-            item("Actual Size", #selector(zoomReset), "0", target: self),
-            .separator(),
-            item("Show Snippet Bar", #selector(toggleSnippetBar), "", target: self),
-        ])
-        snippetMenuItem = main.items.last?.submenu?.items.first(where: { $0.title == "Show Snippet Bar" })
-        submenu("Window", [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            item("Zoom", #selector(NSWindow.performZoom(_:))),
-        ])
-        NSApp.mainMenu = main
     }
 }
 
 /// Records every step of a normal run (non-blocking) so the trace table is filled without stepping.
 final class TraceRecorder: DebugDelegate {
-    weak var app: AppDelegate?
+    weak var app: LabWindowController?
     private var count = 0
     private let limit = 300
-    init(app: AppDelegate) { self.app = app }
+    init(app: LabWindowController) { self.app = app }
 
     func paused(_ snapshot: MemSnapshot) -> DebugAction {
         count += 1
@@ -908,4 +881,8 @@ final class TraceRecorder: DebugDelegate {
         }
         return .stepInto
     }
+}
+
+extension Notification.Name {
+    static let snippetsChanged = Notification.Name("snippetsChanged")
 }

@@ -67,6 +67,26 @@ final class CodeTextView: NSTextView {
             completion.update(force: true)
             return
         }
+        // Windows-style Home/End: start/end of the line (Ctrl: start/end of the whole text), Shift extends the selection
+        if event.keyCode == 115 || event.keyCode == 119 {
+            let flags = event.modifierFlags
+            let shift = flags.contains(.shift)
+            let whole = flags.contains(.control) || flags.contains(.command)
+            let home = event.keyCode == 115
+            completion.hide()
+            switch (home, whole, shift) {
+            case (true, false, false): moveToBeginningOfLine(nil)
+            case (true, false, true): moveToBeginningOfLineAndModifySelection(nil)
+            case (true, true, false): moveToBeginningOfDocument(nil)
+            case (true, true, true): moveToBeginningOfDocumentAndModifySelection(nil)
+            case (false, false, false): moveToEndOfLine(nil)
+            case (false, false, true): moveToEndOfLineAndModifySelection(nil)
+            case (false, true, false): moveToEndOfDocument(nil)
+            case (false, true, true): moveToEndOfDocumentAndModifySelection(nil)
+            }
+            scrollRangeToVisible(selectedRange())
+            return
+        }
         super.keyDown(with: event)
     }
 
@@ -85,7 +105,31 @@ final class CodeTextView: NSTextView {
         return super.resignFirstResponder()
     }
 
+    /// Set by the app: finds a ready-made-code entry whose "command" is the given word.
+    var commandLookup: ((String) -> SnippetRecord?)?
+    var onCommand: ((SnippetRecord) -> Void)?
+
+    /// word + Tab -> the ready-made code whose command is that word (replaces the word).
+    func expandCommand() -> Bool {
+        let sel = selectedRange()
+        guard sel.length == 0, let lookup = commandLookup else { return false }
+        let ns = string as NSString
+        var start = sel.location
+        while start > 0, let u = Unicode.Scalar(ns.character(at: start - 1)), u.properties.isAlphabetic || u == "_" || ("0"..."9").contains(u) {
+            start -= 1
+        }
+        guard start < sel.location else { return false }
+        if start > 0, ns.character(at: start - 1) == 46 { return false } // after a dot
+        let range = NSRange(location: start, length: sel.location - start)
+        guard let rec = lookup(ns.substring(with: range)) else { return false }
+        completion.hide()
+        super.insertText("", replacementRange: range)
+        onCommand?(rec)
+        return true
+    }
+
     override func insertTab(_ sender: Any?) {
+        if expandCommand() { return }
         if completion.isVisible { completion.accept(); return }
         if expandSnippet() { return }
         super.insertText("    ", replacementRange: selectedRange())

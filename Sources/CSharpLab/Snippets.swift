@@ -7,6 +7,8 @@ struct SnippetRecord: Codable, Equatable {
     var name: String
     var label: String
     var text: String
+    /// Optional short word: typing it in the code and pressing Tab inserts this entry (empty = none).
+    var command: String? = nil
     var enabled = true
     /// Set for the four original entries (they keep their language-aware smart behaviour until the text is edited).
     var builtin: String? = nil
@@ -22,13 +24,16 @@ enum SnippetStore {
                           builtin: "printread"),
             SnippetRecord(name: "לולאת for", label: "for",
                           text: "for (int i = 0; i < ¦; i++)\n{\n    \n}",
-                          builtin: "for"),
+                          command: "for", enabled: false, builtin: "for"),
             SnippetRecord(name: "מערך שלמים", label: "מערך",
                           text: "int[] arr = { 5, -3, 12, 0, 47, -18, 7, 12, 100, -1 };¦",
                           builtin: "array"),
             SnippetRecord(name: "פעולה להדפסת מערך", label: "הדפסת מערך",
                           text: "static void PrintArray(int[] arr)\n{\n    for (int i = 0; i < arr.Length; i++)\n    {\n        Console.Write(arr[i] + \" \");\n    }\n    Console.WriteLine();\n}¦",
                           builtin: "printarray"),
+            SnippetRecord(name: "קטע חדש", label: "חדש",
+                          text: "if()\n{\n\n}",
+                          command: "if", enabled: false),
         ]
     }
 
@@ -58,12 +63,12 @@ final class SnippetEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate,
 
     init(records: [SnippetRecord]) {
         self.records = records
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 470),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 470),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
                           backing: .buffered, defer: false)
         super.init()
         window.title = "עריכת קוד מוכן"
-        window.minSize = NSSize(width: 640, height: 360)
+        window.minSize = NSSize(width: 740, height: 360)
         window.isReleasedWhenClosed = false
         window.delegate = self
         build()
@@ -93,7 +98,8 @@ final class SnippetEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         }
         table.addTableColumn(col("show", "מוצג", 50, min: 44))
         table.addTableColumn(col("name", "שם", 170, min: 80))
-        table.addTableColumn(col("label", "תווית (על הכפתור)", 140, min: 80))
+        table.addTableColumn(col("label", "תווית (על הכפתור)", 130, min: 80))
+        table.addTableColumn(col("command", "פקודה (+TAB)", 90, min: 60))
         table.dataSource = self
         table.delegate = self
         table.rowHeight = 24
@@ -156,7 +162,7 @@ final class SnippetEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         NSLayoutConstraint.activate([
             tableScroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
             tableScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            tableScroll.widthAnchor.constraint(equalToConstant: 390),
+            tableScroll.widthAnchor.constraint(equalToConstant: 490),
             leftButtons.topAnchor.constraint(equalTo: tableScroll.bottomAnchor, constant: 8),
             leftButtons.leadingAnchor.constraint(equalTo: tableScroll.leadingAnchor),
             leftButtons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
@@ -179,6 +185,14 @@ final class SnippetEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate,
 
     func show() {
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Shows a (possibly changed) list, e.g. when the window is opened again from another code window.
+    func reload(_ list: [SnippetRecord]) {
+        records = list
+        table.reloadData()
+        if !records.isEmpty { table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
+        loadSelectedText()
     }
 
     private func changed() {
@@ -239,7 +253,7 @@ final class SnippetEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate,
 
     @objc private func restoreDefaults() {
         let have = Set(records.compactMap { $0.builtin })
-        let missing = SnippetStore.defaults().filter { !have.contains($0.builtin ?? "") }
+        let missing = SnippetStore.defaults().filter { $0.builtin != nil && !have.contains($0.builtin!) }
         guard !missing.isEmpty else {
             let a = NSAlert()
             a.messageText = "כל הקטעים המקוריים כבר ברשימה"
@@ -329,7 +343,7 @@ final class SnippetEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         tf.drawsBackground = false
         tf.isEditable = true
         tf.lineBreakMode = .byTruncatingTail
-        tf.stringValue = id == "name" ? rec.name : rec.label
+        tf.stringValue = id == "name" ? rec.name : id == "command" ? (rec.command ?? "") : rec.label
         tf.identifier = NSUserInterfaceItemIdentifier(id)
         tf.target = self
         tf.action = #selector(cellEdited(_:))
@@ -346,7 +360,15 @@ final class SnippetEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     @objc private func cellEdited(_ sender: NSTextField) {
         let r = table.row(for: sender)
         guard r >= 0, r < records.count else { return }
-        if sender.identifier?.rawValue == "name" { records[r].name = sender.stringValue } else { records[r].label = sender.stringValue }
+        switch sender.identifier?.rawValue {
+        case "name": records[r].name = sender.stringValue
+        case "command":
+            // a command is a single word: letters, digits, underscore
+            let c = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            records[r].command = c.isEmpty ? nil : c
+            sender.stringValue = c
+        default: records[r].label = sender.stringValue
+        }
         changed()
     }
 
