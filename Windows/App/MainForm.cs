@@ -58,6 +58,8 @@ namespace TinyCodeLab
             showOutput = settings.ShowOutput; showMemory = settings.ShowMemory; showTrace = settings.ShowTrace;
             showSnippetBar = settings.ShowSnippetBar;
             snippets = settings.Snippets ?? SnippetStore.Defaults();
+            editor.Box.CommandLookup = w => snippets.FirstOrDefault(r => !string.IsNullOrEmpty(r.Command) && string.Equals(r.Command, w, StringComparison.OrdinalIgnoreCase));
+            editor.Box.OnCommand = r => PerformSnippet(r);
             language = settings.Language == "java" ? Language.Java : Language.CSharp;
 
             ClientSize = new Size(Math.Max(settings.WinW, 800), Math.Max(settings.WinH, 560));

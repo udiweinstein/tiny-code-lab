@@ -22,7 +22,7 @@ namespace TinyCodeLab
         {
             Records = records;
             Text = "עריכת קוד מוכן";
-            Size = new Size(900, 520);
+            Size = new Size(980, 520);
             MinimumSize = new Size(700, 380);
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
@@ -37,7 +37,8 @@ namespace TinyCodeLab
             grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "מוצג", Name = "show", FillWeight = 12 });
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "שם", Name = "name", FillWeight = 50 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "תווית (על הכפתור)", Name = "label", FillWeight = 38 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "תווית (על הכפתור)", Name = "label", FillWeight = 30 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "פקודה (+TAB)", Name = "command", FillWeight = 20 });
             grid.CellValueChanged += OnCell;
             grid.CurrentCellDirtyStateChanged += (s, e) => { if (grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
             grid.SelectionChanged += (s, e) => LoadSelected();
@@ -98,7 +99,7 @@ namespace TinyCodeLab
         {
             loading = true;
             grid.Rows.Clear();
-            foreach (var r in Records) grid.Rows.Add(r.Enabled, r.Name, r.Label);
+            foreach (var r in Records) grid.Rows.Add(r.Enabled, r.Name, r.Label, r.Command ?? "");
             loading = false;
             if (grid.Rows.Count > 0) grid.CurrentCell = grid.Rows[0].Cells[1];
             LoadSelected();
@@ -121,6 +122,8 @@ namespace TinyCodeLab
             r.Enabled = row.Cells[0].Value is bool && (bool)row.Cells[0].Value;
             r.Name = Convert.ToString(row.Cells[1].Value) ?? "";
             r.Label = Convert.ToString(row.Cells[2].Value) ?? "";
+            string cmd = (Convert.ToString(row.Cells[3].Value) ?? "").Trim();
+            r.Command = cmd.Length == 0 ? null : cmd;
             Save();
         }
 
@@ -156,7 +159,7 @@ namespace TinyCodeLab
         void Restore()
         {
             var have = new HashSet<string>(Records.Where(r => r.Builtin != null).Select(r => r.Builtin));
-            var missing = SnippetStore.Defaults().Where(d => !have.Contains(d.Builtin)).ToList();
+            var missing = SnippetStore.Defaults().Where(d => d.Builtin != null && !have.Contains(d.Builtin)).ToList();
             if (missing.Count == 0)
             {
                 MessageBox.Show(this, "קטע מקורי שערכת את הטקסט שלו נחשב קטע שלך. כדי לקבל שוב את המקורי, מחק את הקטע ולחץ שוב.",

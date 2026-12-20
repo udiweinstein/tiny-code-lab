@@ -26,6 +26,27 @@ namespace TinyCodeLab
         public bool IsJava { get { return isJava; } set { isJava = value; if (Completion != null) Completion.IsJava = value; } }
         public CompletionController Completion;
 
+        public Func<string, SnippetRecord> CommandLookup;   // finds the ready-made code whose command is the word
+        public Action<SnippetRecord> OnCommand;
+
+        /// <summary>word + Tab -> the ready-made code whose command is that word (replaces the word).</summary>
+        bool ExpandCommand()
+        {
+            if (SelectionLength != 0 || CommandLookup == null) return false;
+            int caret = SelectionStart;
+            int start = caret;
+            while (start > 0 && (char.IsLetterOrDigit(Text[start - 1]) || Text[start - 1] == '_')) start--;
+            if (start == caret) return false;
+            if (start > 0 && Text[start - 1] == '.') return false;
+            var rec = CommandLookup(Text.Substring(start, caret - start));
+            if (rec == null) return false;
+            Completion.Hide();
+            Select(start, caret - start);
+            SelectedText = "";
+            if (OnCommand != null) OnCommand(rec);
+            return true;
+        }
+
         public bool ExpandSnippetPublic() { return ExpandSnippet(); }
 
         struct State { public string Text; public int Caret; }
@@ -102,8 +123,8 @@ namespace TinyCodeLab
                         case Keys.Down: Completion.Move(1); return true;
                         case Keys.PageUp: Completion.Move(-8); return true;
                         case Keys.PageDown: Completion.Move(8); return true;
-                        case Keys.Enter:
-                        case Keys.Tab: Completion.Accept(); return true;
+                        case Keys.Tab: if (ExpandCommand()) return true; Completion.Accept(); return true;
+                        case Keys.Enter: Completion.Accept(); return true;
                         case Keys.Escape: Completion.Hide(); return true;
                         case Keys.Left: case Keys.Right: case Keys.Home: case Keys.End: Completion.Hide(); break;
                     }
@@ -122,7 +143,7 @@ namespace TinyCodeLab
                         if (Clipboard.ContainsText()) SelectedText = Clipboard.GetText().Replace("\r\n", "\n");
                         return true;
                     case Keys.Enter: SmartEnter(); return true;
-                    case Keys.Tab: if (!ExpandSnippet()) SelectedText = "    "; return true;
+                    case Keys.Tab: if (!ExpandCommand() && !ExpandSnippet()) SelectedText = "    "; return true;
                 }
             }
             return base.ProcessCmdKey(ref msg, keyData);
