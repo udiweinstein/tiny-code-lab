@@ -30,10 +30,9 @@ namespace TinyCodeLab
         readonly ToolStrip bar = new ToolStrip();
         readonly ToolStrip snippetBar = new ToolStrip();
         readonly MenuStrip menu = new MenuStrip();
-        ToolStripButton runBtn, stepRunBtn, stopBtn, formatBtn, stepBtn, overBtn, autoBtn, contBtn, outBtn, memBtn, traceBtn;
+        ToolStripButton newBtn, runBtn, stepRunBtn, stopBtn, formatBtn, stepBtn, overBtn, autoBtn, contBtn, outBtn, memBtn, traceBtn;
         ToolStripSeparator stepSep;
         List<SnippetRecord> snippets;
-        SnippetEditorForm snippetForm;
         ToolStripMenuItem snippetMenuItem;
         readonly System.Windows.Forms.Timer saveTimer = new System.Windows.Forms.Timer { Interval = 1200 };
 
@@ -49,9 +48,18 @@ namespace TinyCodeLab
         DebugAction pendingAction;
         readonly List<Control> oldSplits = new List<Control>();
 
-        public MainForm()
+        readonly bool primary;
+        readonly MainForm cascadeFrom;
+        bool edited;
+        static SnippetEditorForm sharedSnippetForm;
+        static event Action<List<SnippetRecord>> SnippetsChanged;
+
+        /// <summary>primary: the first window (restores the last session). Others start with new code, next to the window they came from.</summary>
+        public MainForm(bool primary = true, MainForm from = null)
         {
-            settings = AppSettings.Load();
+            this.primary = primary;
+            cascadeFrom = from;
+            settings = AppSettings.Shared;
             Text = "Tiny Code Lab";
             Font = new Font("Segoe UI", 9f);
             fontPt = settings.FontSize >= 8 && settings.FontSize <= 40 ? settings.FontSize : 12;
@@ -62,13 +70,26 @@ namespace TinyCodeLab
             editor.Box.OnCommand = r => PerformSnippet(r);
             language = settings.Language == "java" ? Language.Java : Language.CSharp;
 
-            ClientSize = new Size(Math.Max(settings.WinW, 800), Math.Max(settings.WinH, 560));
-            if (settings.WinX >= 0 && settings.WinY >= 0)
+            if (primary || from == null)
             {
-                var r = new Rectangle(settings.WinX, settings.WinY, 200, 100);
-                if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(r))) { StartPosition = FormStartPosition.Manual; Location = new Point(settings.WinX, settings.WinY); }
+                ClientSize = new Size(Math.Max(settings.WinW, 800), Math.Max(settings.WinH, 560));
+                if (settings.WinX >= 0 && settings.WinY >= 0)
+                {
+                    var r = new Rectangle(settings.WinX, settings.WinY, 200, 100);
+                    if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(r))) { StartPosition = FormStartPosition.Manual; Location = new Point(settings.WinX, settings.WinY); }
+                }
+                if (primary && settings.Maximized) WindowState = FormWindowState.Maximized;
             }
-            if (settings.Maximized) WindowState = FormWindowState.Maximized;
+            else
+            {
+                // same size as the window it came from, a little lower and to the right
+                ClientSize = from.WindowState == FormWindowState.Normal ? from.ClientSize : new Size(Math.Max(settings.WinW, 800), Math.Max(settings.WinH, 560));
+                var at = new Point(from.Location.X + 30, from.Location.Y + 30);
+                var area = Screen.FromControl(from).WorkingArea;
+                if (!area.Contains(new Rectangle(at, Size))) at = from.WindowState == FormWindowState.Normal ? from.Location : area.Location;
+                StartPosition = FormStartPosition.Manual;
+                Location = at;
+            }
 
             BuildMenu();
             BuildToolbar();
@@ -81,9 +102,9 @@ namespace TinyCodeLab
             KeyPreview = true;
 
             editor.Lang = language;
-            editor.CodeText = string.IsNullOrEmpty(settings.LastCode) ? Starter : settings.LastCode;
+            editor.CodeText = primary && !string.IsNullOrEmpty(settings.LastCode) ? settings.LastCode : Starter;
             savedText = editor.CodeText;
-            editor.UserChanged += (s, e) => { saveTimer.Stop(); saveTimer.Start(); UpdateTitle(); };
+            editor.UserChanged += (s, e) => { edited = true; saveTimer.Stop(); saveTimer.Start(); UpdateTitle(); };
             saveTimer.Tick += (s, e) => { saveTimer.Stop(); settings.LastCode = editor.CodeText; settings.Save(); };
             ApplyFont();
             console.Host = this;
@@ -101,11 +122,14 @@ namespace TinyCodeLab
             {
                 editor.Rehighlight();
                 editor.Box.Focus();
+                if (!primary) return;
                 var t = new System.Windows.Forms.Timer { Interval = 3000 };
                 t.Tick += (s2, e2) => { t.Stop(); t.Dispose(); Updater.Check(this, settings, false); };
                 t.Start();
             };
+            SnippetsChanged += OnSnippetsChanged;
             FormClosing += OnClosing;
+            FormClosed += (s, e) => SnippetsChanged -= OnSnippetsChanged;
         }
 
         // ---------- UI construction ----------
@@ -122,6 +146,7 @@ namespace TinyCodeLab
             bar.GripStyle = ToolStripGripStyle.Hidden;
             csBtn = Btn("C#", (s, e) => ChangeLanguage(Language.CSharp), "C# (Ctrl+1)");
             javaBtn = Btn("Java", (s, e) => ChangeLanguage(Language.Java), "Java (Ctrl+2)");
+            newBtn = Btn("＋ חדש", (s, e) => AppContext.Open(this), "פותח חלון חדש לקוד חדש, בלי לסגור את הקיים (Ctrl+N)");
             runBtn = Btn("▶ הרץ", (s, e) => RunOrContinue(), "הרצת התוכנית (F5)");
             stepRunBtn = Btn("הרץ בשלבים", (s, e) => StartRun(true), "הרצה שורה אחרי שורה (F6)");
             stopBtn = Btn("■ עצור", (s, e) => StopProgram(), "עצירה (Shift+F5)");
@@ -135,7 +160,7 @@ namespace TinyCodeLab
             outBtn = Btn("פלט", (s, e) => { showOutput = !showOutput; ApplyLayout(); UpdateToggles(); });
             memBtn = Btn("זיכרון", (s, e) => { showMemory = !showMemory; ApplyLayout(); UpdateToggles(); });
             traceBtn = Btn("טבלת מעקב", (s, e) => { showTrace = !showTrace; ApplyLayout(); UpdateToggles(); });
-            bar.Items.AddRange(new ToolStripItem[] { csBtn, javaBtn, new ToolStripSeparator(), runBtn, stepRunBtn, stopBtn, stepSep, stepBtn, overBtn, autoBtn, contBtn,
+            bar.Items.AddRange(new ToolStripItem[] { csBtn, javaBtn, new ToolStripSeparator(), newBtn, runBtn, stepRunBtn, stopBtn, stepSep, stepBtn, overBtn, autoBtn, contBtn,
                 new ToolStripSeparator(), formatBtn, completeBtn, new ToolStripSeparator(), outBtn, memBtn, traceBtn });
         }
 
@@ -148,13 +173,13 @@ namespace TinyCodeLab
                 return m;
             };
             var file = new ToolStripMenuItem("File");
-            file.DropDownItems.Add(mi("New", Keys.Control | Keys.N, (s, e) => NewFile()));
+            file.DropDownItems.Add(mi("New Window", Keys.Control | Keys.N, (s, e) => AppContext.Open(this)));
             file.DropDownItems.Add(mi("Open…", Keys.Control | Keys.O, (s, e) => OpenFile()));
             file.DropDownItems.Add(new ToolStripSeparator());
             file.DropDownItems.Add(mi("Save", Keys.Control | Keys.S, (s, e) => SaveFile(false)));
             file.DropDownItems.Add(mi("Save As…", Keys.Control | Keys.Shift | Keys.S, (s, e) => SaveFile(true)));
             file.DropDownItems.Add(new ToolStripSeparator());
-            file.DropDownItems.Add(mi("Exit", Keys.Alt | Keys.F4, (s, e) => Close()));
+            file.DropDownItems.Add(mi("Exit", Keys.None, (s, e) => AppContext.CloseAll()));
             var code = new ToolStripMenuItem("Code");
             code.DropDownItems.Add(mi("Run", Keys.F5, (s, e) => RunOrContinue()));
             code.DropDownItems.Add(mi("Run Step by Step", Keys.F6, (s, e) => StartRun(true)));
@@ -203,20 +228,29 @@ namespace TinyCodeLab
             }
         }
 
+        void OnSnippetsChanged(List<SnippetRecord> list)
+        {
+            snippets = list;
+            RebuildSnippetBar();
+        }
+
         void OpenSnippetEditor()
         {
-            if (snippetForm == null)
+            // one editor and one list for all windows
+            if (sharedSnippetForm == null || sharedSnippetForm.IsDisposed)
             {
-                snippetForm = new SnippetEditorForm(snippets);
-                snippetForm.Changed = list =>
+                sharedSnippetForm = new SnippetEditorForm(snippets);
+                sharedSnippetForm.Changed = list =>
                 {
-                    snippets = list; settings.Snippets = list; settings.Save(); RebuildSnippetBar();
+                    settings.Snippets = list; settings.Save();
+                    var h = SnippetsChanged;
+                    if (h != null) h(list);
                 };
-                snippetForm.Try = r => PerformSnippet(r);
             }
-            else snippetForm.Reload(snippets);
-            if (!snippetForm.Visible) snippetForm.Show(this);
-            snippetForm.BringToFront();
+            else sharedSnippetForm.Reload(snippets);
+            sharedSnippetForm.Try = r => PerformSnippet(r);
+            if (!sharedSnippetForm.Visible) sharedSnippetForm.Show(this);
+            sharedSnippetForm.BringToFront();
         }
 
         void PerformSnippet(SnippetRecord r)
@@ -585,7 +619,7 @@ namespace TinyCodeLab
             UserChangedNow();
         }
 
-        void UserChangedNow() { saveTimer.Stop(); saveTimer.Start(); UpdateTitle(); }
+        void UserChangedNow() { edited = true; saveTimer.Stop(); saveTimer.Start(); UpdateTitle(); }
 
         void UpdateTitle()
         {
@@ -596,15 +630,6 @@ namespace TinyCodeLab
         {
             if (editor.CodeText == savedText) return true;
             return MessageBox.Show(this, "יש שינויים בקוד שלא נשמרו לקובץ.", "להמשיך בלי לשמור?", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK;
-        }
-
-        void NewFile()
-        {
-            if (running || !ConfirmDiscard()) return;
-            currentPath = null;
-            editor.CodeText = Starter;
-            savedText = Starter;
-            UserChangedNow();
         }
 
         void OpenFile()
@@ -627,7 +652,7 @@ namespace TinyCodeLab
             }
         }
 
-        void SaveFile(bool asNew)
+        bool SaveFile(bool asNew)
         {
             string path = currentPath;
             if (path == null || asNew)
@@ -636,7 +661,7 @@ namespace TinyCodeLab
                     Filter = language == Language.Java ? "Java (*.java)|*.java" : "C# (*.cs)|*.cs",
                     FileName = path != null ? Path.GetFileName(path) : (language == Language.Java ? "Main.java" : "Program.cs") })
                 {
-                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return false;
                     path = dlg.FileName;
                 }
             }
@@ -646,20 +671,33 @@ namespace TinyCodeLab
                 currentPath = path;
                 savedText = editor.CodeText;
                 UpdateTitle();
+                return true;
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "השמירה נכשלה"); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "השמירה נכשלה"); return false; }
         }
 
         void OnClosing(object sender, FormClosingEventArgs e)
         {
+            // like any editor: ask whether to save changes
+            if (e.CloseReason == CloseReason.UserClosing && editor.CodeText != savedText)
+            {
+                Activate();
+                string name = currentPath != null ? Path.GetFileName(currentPath) : "קוד ללא שם";
+                var ans = MessageBox.Show(this, "לשמור את השינויים ב-\"" + name + "\"?\nאם לא תשמור, השינויים יאבדו.", "Tiny Code Lab",
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (ans == DialogResult.Cancel || (ans == DialogResult.Yes && !SaveFile(false))) { e.Cancel = true; return; }
+            }
             if (running) { StopProgram(); }
-            settings.LastCode = editor.CodeText;
+            if (edited) settings.LastCode = editor.CodeText;
             settings.Snippets = snippets;
-            settings.Maximized = WindowState == FormWindowState.Maximized;
-            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-            settings.WinX = b.X; settings.WinY = b.Y;
-            settings.WinW = WindowState == FormWindowState.Normal ? ClientSize.Width : settings.WinW;
-            settings.WinH = WindowState == FormWindowState.Normal ? ClientSize.Height : settings.WinH;
+            if (primary)
+            {
+                settings.Maximized = WindowState == FormWindowState.Maximized;
+                var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                settings.WinX = b.X; settings.WinY = b.Y;
+                settings.WinW = WindowState == FormWindowState.Normal ? ClientSize.Width : settings.WinW;
+                settings.WinH = WindowState == FormWindowState.Normal ? ClientSize.Height : settings.WinH;
+            }
             settings.Save();
         }
     }

@@ -44,6 +44,10 @@ namespace TinyCodeLab
             }
         }
 
+        static AppSettings shared;
+        /// <summary>One settings object for all windows.</summary>
+        public static AppSettings Shared { get { return shared ?? (shared = Load()); } }
+
         public static AppSettings Load()
         {
             try
