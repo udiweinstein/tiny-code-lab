@@ -35,7 +35,7 @@ The app is not code-signed, so Windows SmartScreen may warn on the first launch:
 Requires macOS 13+ and the Swift command line tools (no Xcode needed).
 
 ```bash
-VERSION=1.5.1 ./make_app.sh   # builds (ad-hoc signed; set SIGN_ID to sign with a Developer ID) "Tiny Code Lab.app" in this folder
+VERSION=1.5.2 ./make_app.sh   # builds (ad-hoc signed; set SIGN_ID to sign with a Developer ID) "Tiny Code Lab.app" in this folder
 ./Tests/run.sh       # runs the interpreter and translator tests
 ```
 
